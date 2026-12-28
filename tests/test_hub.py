@@ -6,7 +6,7 @@ import json
 import zipfile
 
 import pytest
-from conftest import DATA, IST, NOW, _sleep, real_wait
+from conftest import IST, NOW, _sleep, real_wait
 
 from backend import dayfiles
 from backend.hub import Client, TickHub, normalize_tick
@@ -128,7 +128,7 @@ def nse(day, rows, dated=None, pad=1000):
 
 
 @pytest.fixture
-def files(w, monkeypatch):
+def files(w, monkeypatch, tmp_path):
     """DayFiles on a fake NSE: web[date] = the zip, or an HTTP code."""
     web, asked = {}, []
 
@@ -141,7 +141,7 @@ def files(w, monkeypatch):
     monkeypatch.setattr(w.feed, "daily_files", True, raising=False)
     stamp = lambda d: int(dt.datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
     monkeypatch.setattr(w.feed, "candles", lambda *a: [{"time": stamp(d), "close": 1} for d in DAYS + [NOW.date()]])
-    f = dayfiles.DayFiles(lambda: w.feed, DATA / "nse")
+    f = dayfiles.DayFiles(lambda: w.feed, tmp_path / "nse")
     f.web, f.asked_days = web, asked
     return f
 

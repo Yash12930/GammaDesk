@@ -1,0 +1,82 @@
+"""The server the browser tests use: mock prices that stand still until a test moves them, paper orders, its own state.
+  GET /test/price?name=NIFTY&p=26000   this underlying is at p now (its futures and options follow)
+  GET /test/broker?symbol=&side=&how=  how the next orders on it go: refuse | rest | "" (as usual)
+  GET /test/reset                      no algos, baskets, orders or positions, the first prices"""
+import datetime as dt
+import os
+import sys
+from pathlib import Path
+
+import dotenv
+import time_machine
+
+NOW = dt.datetime(2026, 12, 28, 11, 0, tzinfo=dt.timezone(dt.timedelta(hours=5, minutes=30)))  # a Monday, in the session
+time_machine.travel(NOW, tick=True).start()
+
+dotenv.load_dotenv = lambda *a, **k: False  # .env is never read
+os.environ.update(DATA_PROVIDER="mock", BROKER="paper", ALLOW_LIVE_ORDERS="false", PAPER_PORT="0", ACCOUNT="", HEDGE_WAIT="4")
+sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
+
+import uvicorn  # noqa: E402
+
+from backend import baskets, config, main  # noqa: E402
+from backend.providers import ProviderError  # noqa: E402
+
+assert main.broker is main.paper and not config.ALLOW_LIVE_ORDERS and "data-test" in config.DATA_DIR.parts
+feed, RULES = main.data, {}
+_place = main.paper.place_order
+feed._rng.gauss = lambda *a: 0.0  # no random moves
+
+
+def price(name: str, p: float):
+    feed._state[feed._name_token[name]]["price"] = float(p)
+    return {"ok": True}
+
+
+def broker(symbol: str = "", side: str = "", how: str = ""):  # noqa: A002
+    RULES.clear() if not symbol else RULES.update({(symbol, side): how})
+    return {"ok": True}
+
+
+def reset():
+    e = main.desks["main"].algos
+    with e.lock:
+        for a in e.algos:
+            e._halt(a)
+            a["state"] = "stopped"
+        e.algos.clear()
+        e._save()
+    for b in baskets.all_baskets():
+        baskets.delete(b["id"])
+    RULES.clear()
+    main.paper.reset()
+    for t, p in START.items():
+        feed._state[t]["price"] = p
+    return {"ok": True}
+
+
+def place(inst, side, qty, order_type, price, trigger_price, product, tag=None):
+    do = RULES.get((inst.symbol, side))
+    if do == "refuse":
+        raise ProviderError("margin shortfall")
+    if do == "rest":
+        order_type, price = "LIMIT", 0.05 if side == "BUY" else 9_999_999.0
+    return _place(inst, side, qty, order_type, price, trigger_price, product, tag=tag)
+
+
+main.paper.place_order = place
+_load = feed.load_instruments
+
+
+def load():
+    items = _load()
+    START.update({t: s["price"] for t, s in feed._state.items()})
+    return items
+
+
+START: dict = {}
+feed.load_instruments = load
+for path, fn in (("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
+    main.app.add_api_route(path, fn)
+    main.app.router.routes.insert(0, main.app.router.routes.pop())  # before the page's catch-all
+uvicorn.run(main.app, host="127.0.0.1", port=config.PORT, log_level="warning")

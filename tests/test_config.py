@@ -9,12 +9,10 @@ import time
 import urllib.error
 import urllib.request
 
-
 import pytest
-from conftest import ROOT, _sleep
+from conftest import CLEAN_ENV as CLEAN, ROOT, _sleep
 
 real_time = time.monotonic
-CLEAN = {k: v for k, v in os.environ.items() if k in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")}
 
 
 @pytest.fixture
