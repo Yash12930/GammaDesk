@@ -32,7 +32,7 @@ for _name in re.findall(r'(?:_env|_flag|getenv)\(\s*"([A-Z0-9_]+)"', (ROOT / "ba
     os.environ.pop(_name, None)
 SAFE = {"DATA_DIR": str(DATA.relative_to(ROOT)), "PORT": "8765", "PAPER_PORT": "0", "DATA_PROVIDER": "mock", "BROKER": "paper",
         "ALLOW_LIVE_ORDERS": "false"}
-CLEAN_ENV = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")}  # for servers in processes of their own
+CLEAN_ENV = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "SYSTEMDRIVE", "PROGRAMDATA", "ALLUSERSPROFILE")}  # for servers in processes of their own
 os.environ.update(SAFE)
 shutil.rmtree(DATA, ignore_errors=True)
 
