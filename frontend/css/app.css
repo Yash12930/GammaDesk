@@ -682,6 +682,7 @@ th.sortable { cursor: pointer; user-select: none; }
   /* a leg's instrument on more lines, so its other columns stay in view */
   .algo-split:not(.top) .algo-card { padding-inline: 7px 5px; }
   .algo-split:not(.top) .algo-card .row { gap: 4px; }
+  .algo-split:not(.top) .algo-card .st { font-size: 9px; letter-spacing: 0; padding: 1px 3px; }
   .lg-pick { flex-wrap: wrap; width: 166px; }
   .algo-split:not(.top):not(.bk-split) { grid-template-columns: clamp(140px, var(--al-list-w, 148px), 45%) 5px minmax(0, 1fr); }
   .legs2.lg td, .legs2.lg th { padding: 2px; }
