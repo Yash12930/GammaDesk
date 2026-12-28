@@ -112,6 +112,10 @@ class Provider:
             self._do_subscribe(new)
         return over
 
+    def has_room(self, n: int) -> bool:
+        """n more tokens would leave half the feed's token limit free (for what can do without)."""
+        return self.max_subscriptions is None or len(self._subscribed) + n <= self.max_subscriptions // 2
+
     def _do_subscribe(self, tokens: list[int]) -> None:
         raise NotImplementedError
 

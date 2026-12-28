@@ -19,8 +19,10 @@ const typeText = (l) => !l.order_type || l.order_type === "MARKET" ? "MKT" : l.o
 const legBody = (l) => ({ token: l.token, side: l.side, lots: Number(l.lots), held: !!l.held, order_type: l.order_type || "MARKET",
   price: l.atm ? 0 : Number(l.price) || 0, trigger_price: l.atm ? 0 : Number(l.trigger_price) || 0, atm: l.atm || null });
 // an ATM leg: { name, kind, steps, expiry ("" nearest) }; its contract follows the underlying until entry
-const atmKey = (x) => `${x.name}|${x.kind}|${x.steps}|${x.expiry}`;
-const atmText = (x) => `${x.name} ATM${x.steps ? `${x.steps > 0 ? "+" : ""}${x.steps}` : ""} ${x.kind}`;
+// an LTP leg: op and price too; the option whose LTP is closest to the price on that side of it, until entry
+const PRICE_OPS = [[">", "above"], [">=", "at or above"], ["<", "below"], ["<=", "at or below"]];
+const atmKey = (x) => `${x.name}|${x.kind}|${x.steps}|${x.expiry}|${x.op ? `${x.op}${x.price}` : ""}`;
+const atmText = (x) => x.op ? `${x.name} ${x.kind} LTP ${x.op} ${x.price}` : `${x.name} ATM${x.steps ? `${x.steps > 0 ? "+" : ""}${x.steps}` : ""} ${x.kind}`;
 const legText = (l) => (l.atm ? atmText(l.atm) : l.symbol);
 const LEG_REF = /\bLEG\(\s*(\d+)\s*\)/gi;
 
@@ -272,7 +274,7 @@ function makePanel(isAlerts) {
     return mode === "enter" && !l.atm ? orderPxProblem(l, l.tick_size) : "";
   }
   // two rows for one contract (an ATM leg and a strike that meet are only told apart at entry)
-  const twice = (f, l) => !l.held && f.legs.find((x) => x !== l && !x.held && !x.atm === !l.atm && (l.atm ? atmKey(x.atm) === atmKey(l.atm) || Number(x.token) === Number(l.token) : Number(x.token) === Number(l.token)));
+  const twice = (f, l) => !l.held && f.legs.find((x) => x !== l && !x.held && !x.atm === !l.atm && (l.atm ? atmKey(x.atm) === atmKey(l.atm) || (!x.atm.op && !l.atm.op && Number(x.token) === Number(l.token)) : Number(x.token) === Number(l.token)));
   // a rule order's boxes
   function actionProblem(x) {
     if (!x.token) return "pick the instrument";
@@ -343,7 +345,7 @@ function makePanel(isAlerts) {
         : await api("/api/algos", { method: "POST", body });
       // the order types as the server kept them: a server still running older code drops them
       const lost = (body.legs || []).flatMap((l, i) => ((a.legs[i]?.order_type || "MARKET") !== l.order_type ? [a.legs[i]?.symbol || `leg ${i + 1}`] : []));
-      if ((body.legs || []).some((l, i) => l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM. Restart the server: it is running older code.", "err");
+      if ((body.legs || []).some((l, i) => l.atm && l.atm.op !== a.legs[i]?.atm?.op || l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM / LTP. Restart the server: it is running older code.", "err");
       if (lost.length) toast(`Saved, but the server didn't keep the order type of ${lost.join(", ")}. Restart the server: it is running older code.`, "err");
       upsert(a);
       A.sel = a.id; A.form = toForm(a); A.dirty = false;
@@ -558,7 +560,7 @@ function makePanel(isAlerts) {
         el("select", { disabled: locked, title: locked ? "Fixed while it runs or holds legs" : "", onchange: (e) => { f.product = e.target.value; touch(); } },
           ...["NRML", "MIS", "CNC"].map((p) => el("option", { selected: p === f.product }, p)))),
       el("div", { class: "help", style: "margin:8px 0 0" },
-        "Sends the legs' orders at entry, then exits by the exit rules. Every leg's order is sent exactly as typed; an ATM leg's strike is worked out at entry. Held legs (+ From my positions) also count what you hold."));
+        "Sends the legs' orders at entry, then exits by the exit rules. Every leg's order is sent exactly as typed; an ATM or LTP leg's strike is worked out at entry. Held legs (+ From my positions) also count what you hold."));
   }
 
   function secLegs(f, a) {
@@ -673,11 +675,11 @@ function makePanel(isAlerts) {
     let i = null, err = "";
     try { i = await api(`/api/atm?${q}`); } catch (e) { err = e.message; }
     if (!l.atm || atmKey(l.atm) !== key || A.form !== f || !f.legs.includes(l)) return;
-    const lot = l.lot_size, moved = i && Number(i.token) !== Number(l.token);
+    const lot = l.lot_size;
     l.err = err;
     if (i) putContract(f, l, i);
     if (redraw || lot !== l.lot_size) renderDetail();
-    else { if (moved) paintContract(f, l); paintDraftLegs(); }
+    else { paintContract(f, l); paintDraftLegs(); }
   }
 
   const contractText = (l) => (l.err ? "-" : `${l.symbol || "-"}${l.kind === "EQ" && l.exchange === "BSE" ? " · BSE" : ""}`);
@@ -772,13 +774,22 @@ function makePanel(isAlerts) {
         if (!l.atm && !strikes.some(([k]) => k === l.strike)) strikes.unshift([l.strike, String(l.strike)]);
         // ATM is listed at its place among the strikes, so the list opens there
         const at = l.atm ? strikes.findIndex(([k]) => k >= l.atm_strike) : 0;
-        strikes.splice(Math.max(at, 0), 0, ["ATM", "ATM"]);
-        out.push(sel("", "ATM: follows the price until entry. A strike: that contract", strikes, l.atm ? "ATM" : l.strike, (v) => {
-          if (v === "ATM") { setAtm(f, l, { name: l.name, kind, steps: 0, expiry: l.expiry || "" }); return; }
+        strikes.splice(Math.max(at, 0), 0, ["ATM", "ATM"], ["LTP", "LTP"]);
+        out.push(sel("", "ATM: follows the price until entry. LTP: the option at that price at entry. A strike: that contract", strikes,
+          l.atm ? (l.atm.op ? "LTP" : "ATM") : l.strike, (v) => {
+          const base = { name: l.name, kind, steps: 0, expiry: (l.atm ? l.atm.expiry : l.expiry) || "" };
+          if (v === "ATM") { setAtm(f, l, base); return; }
+          if (v === "LTP") { setAtm(f, l, { ...base, op: ">=", price: Feed.get(Number(l.token))?.ltp || 0 }); return; }
           const r = rows.find((x) => String(x[0]) === v);
           if (r) exact(r[kind === "CE" ? 1 : 2]).catch(failed);
         }));
-        if (l.atm) {
+        if (l.atm?.op) {
+          out.push(sel("lg-op", "LTP above / below the price; the closest option is picked", PRICE_OPS.map(([o]) => [o, o]), l.atm.op, (v) => setAtm(f, l, { ...l.atm, op: v })));
+          out.push(el("input", { type: "number", class: `lg-px ${l.atm.price > 0 ? "" : "bad"}`, min: "0", step: "0.05", placeholder: "LTP", title: "Option's LTP at entry", value: l.atm.price || "",
+            // not redrawn while typed: the row keeps the cursor, and a click on Save lands
+            oninput: (e) => { l.atm = { ...l.atm, price: Number(e.target.value) || 0 }; l.err = l.atm.price > 0 ? "" : "enter its LTP"; e.target.classList.toggle("bad", !!l.err); touch(); },
+            onchange: () => { if (l.atm?.price > 0) refreshAtm(f, l); } }));
+        } else if (l.atm) {
           const steps = [];
           for (let s = Math.max(20, l.atm.steps); s >= Math.min(-20, l.atm.steps); s--)
             steps.push([s, s ? `${s > 0 ? "+" : ""}${s} ${(s > 0) === (kind === "CE") ? "OTM" : "ITM"}` : "0 steps"]);
@@ -802,7 +813,7 @@ function makePanel(isAlerts) {
     const take = (h) => {
       close();
       if (h.inst) setExact(f, l, h.inst);
-      else setAtm(f, l, { name: h.name, kind: l.kind === "PE" ? "PE" : "CE", steps: l.atm ? l.atm.steps : 0, expiry: "" });
+      else setAtm(f, l, { steps: 0, ...l.atm, name: h.name, kind: l.kind === "PE" ? "PE" : "CE", expiry: "" });
     };
     const mark = () => [...list.children].forEach((n, k) => { n.classList.toggle("on", k === at); if (k === at) n.scrollIntoView({ block: "nearest" }); });
     const run = async () => {
@@ -1496,7 +1507,7 @@ function makePanel(isAlerts) {
 
   // Before the start: what will happen to this leg when you press Start.
   function draftStatus(l) {
-    if (!l.held) return isAlerts ? ["from Start", "P&L counts from its price at Start", "muted"] : ["new", l.atm ? "ATM is worked out again at entry, then ordered" : "Ordered when the entry condition is met", "muted"];
+    if (!l.held) return isAlerts ? ["from Start", "P&L counts from its price at Start", "muted"] : ["new", l.atm ? `${l.atm.op ? "The option at that LTP" : "ATM"} is worked out again at entry, then ordered` : "Ordered when the entry condition is met", "muted"];
     if (!A.posQty) return ["checking…", "Looking up your positions", "muted"];
     const held = A.posQty.get(Number(l.token)) || 0;
     if (isAlerts) return held ? [`held ${signedQty(held)}`, "Kite's P&L for this contract", "up"] : ["not held", "P&L counts from its price at Start", "warn"];

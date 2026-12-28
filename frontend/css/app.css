@@ -404,6 +404,8 @@ table.legs2 td, table.legs2 th { padding: 2px 4px; }
 .ad-sec .legs2.lg select, .ad-sec .legs2.lg input { padding: 1px 3px; }
 .ad-sec .legs2.lg input[type=number]:not(.px-in) { width: 48px; }
 .ad-sec .legs2.lg input.qty-in[type=number] { width: 56px; }
+.ad-sec .legs2.lg input.lg-px[type=number] { width: 74px; font-size: 13px; }
+.legs2 input.lg-px::-webkit-inner-spin-button { margin-left: -15px; }
 .legs2.lg .lst { white-space: normal; min-width: 40px; }
 .ad-sec .legs2.lg .otype { flex-wrap: wrap; max-width: 170px; }
 .lg-namebox { position: relative; }
@@ -669,11 +671,13 @@ th.sortable { cursor: pointer; user-select: none; }
   .chain td.oi { min-width: 50px; }
   .chain td.ltp { min-width: 86px; }
   /* a leg's instrument on more lines, so its other columns stay in view */
-  .lg-pick { flex-wrap: wrap; width: 153px; }
+  .lg-pick { flex-wrap: wrap; width: 162px; }
   .algo-split:not(.top):not(.bk-split) { grid-template-columns: clamp(140px, var(--al-list-w, 148px), 45%) 5px minmax(0, 1fr); }
   .legs2.lg td, .legs2.lg th { padding: 2px; }
   .ad-sec .legs2.lg input[type=number]:not(.px-in) { width: 40px; }
   .ad-sec .legs2.lg input.qty-in[type=number] { width: 48px; }
+  .ad-sec .legs2.lg input.lg-px[type=number] { width: 52px; padding: 1px 2px; }
+  .ad-sec .legs2.lg select.lg-op { padding: 1px 0; width: 39px; }
   .legs2.lg .lst { min-width: 0; }
   .algo-split.bk-split:not(.top) { grid-template-columns: clamp(130px, var(--bk-list-w, 140px), 45%) 5px minmax(0, 1fr); }
   .ad-sec table#bk-items td, .ad-sec table#bk-items th { padding: 2px; }

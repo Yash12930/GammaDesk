@@ -416,7 +416,7 @@ def _algopeak(ctx, a):
     return ctx.algo("peak")
 
 
-@fn("LEG", "LEG(n)", "The contract leg n of this algo (or alert) is on now; an ATM leg's changes until entry. Only in an algo's or alert's rules",
+@fn("LEG", "LEG(n)", "The contract leg n of this algo (or alert) is on now; an ATM / LTP leg's changes until entry. Only in an algo's or alert's rules",
     "Algo", (1, 1))
 def _leg(ctx, a):
     return ctx.leg(int(to_num(a[0])))

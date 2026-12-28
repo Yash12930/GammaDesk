@@ -25,13 +25,16 @@ A new leg is either one contract, or an ATM leg ("atm": underlying, CE / PE, str
 nearest): its contract follows the underlying until entry and is worked out once more right before the orders go
 out, then stays. Its LIMIT order is at that contract's LTP at that moment. LEG(n) in a formula, and a rule's order on
 the leg, go by the contract it has then.
+An LTP leg is the same with a premium in place of the steps ("op" and "price" in "atm"): of the options whose LTP is
+>, >=, < or <= that price, the one closest to it. At entry, options not traded today, and ones whose LTP is far from
+their bid / ask (an old trade), are passed over.
 
 Safety
 - The legs' orders at entry, and each rule's orders or basket, go out as one batch (batch.py): hedges first, a SELL
   only once the BUYs before it have filled, a refused order tried 3 times; if one still fails, the unfilled ones are
   cancelled and the filled ones reversed at market. At entry the algo then stops. Meanwhile the exit rules are still
   checked: one that exits ends the batch.
-- If an ATM leg's contract or price can't be worked out at entry, or two new legs come out as the same contract, no
+- If an ATM / LTP leg's contract or price can't be worked out at entry, or two new legs come out as the same contract, no
   leg's order is sent and the algo stops.
 - Orders go through the same path as manual orders (paper by default; live needs BROKER=kite and
   ALLOW_LIVE_ORDERS=true).
@@ -92,6 +95,9 @@ MAX_EXIT_RETRIES = 3
 EXIT_WAIT = 10.0     # seconds an exit order may stay unfilled before it is cancelled and sent again
 MAX_RULE_TIMES = 100
 MAX_STEPS = 200     # an ATM leg's strikes away from ATM
+PRICE_OPS = {">": lambda p, x: p > x, ">=": lambda p, x: p >= x, "<": lambda p, x: p < x, "<=": lambda p, x: p <= x}
+FAR = 0.1           # an LTP this much below the bid or above the ask is an old trade
+CHAIN_WAIT = 10.0   # seconds an LTP leg stays as it is while its strikes' first prices come in
 FRESH_SECONDS = 5.0  # an entry goes by a tick this recent, else by a quote asked for then
 BUSY = "orders for this algo are going out right now; try again in a moment"
 # rule lists: key -> (evaluator owner prefix, label, what "then" can be besides orders / basket, join key)
@@ -200,12 +206,12 @@ def live_expiries(store, name: str) -> list[date]:
 
 def clean_atm(store, x: dict) -> dict:
     """An ATM leg's definition, checked: name, kind (CE / PE), steps (strikes above ATM; negative: below), expiry
-    (YYYY-MM-DD, or "" for the nearest one at that time)."""
+    (YYYY-MM-DD, or "" for the nearest one at that time). An LTP leg's: op and price too, no steps."""
     name, kind = str(x.get("name") or "").strip().upper(), str(x.get("kind") or "").upper()
     if not store.expiries(name):
         raise AlgoError(f"no options listed for {name or '?'}")
     if kind not in ("CE", "PE"):
-        raise AlgoError("an ATM leg must be CE or PE")
+        raise AlgoError("an ATM / LTP leg must be CE or PE")
     steps = _whole(x.get("steps") or 0, f"{name} ATM: steps")
     if abs(steps) > MAX_STEPS:
         raise AlgoError(f"{name} ATM: at most {MAX_STEPS} steps")
@@ -214,11 +220,21 @@ def clean_atm(store, x: dict) -> dict:
         try:
             expiry = date.fromisoformat(expiry).isoformat()
         except ValueError:
-            raise AlgoError(f"{name} ATM: expiry must be YYYY-MM-DD")
-    return {"name": name, "kind": kind, "steps": steps, "expiry": expiry}
+            raise AlgoError(f"{name}: expiry must be YYYY-MM-DD")
+    out = {"name": name, "kind": kind, "steps": steps, "expiry": expiry}
+    if x.get("op"):
+        if x["op"] not in PRICE_OPS:
+            raise AlgoError(f"{name} {kind} LTP: pick >, >=, < or <=")
+        price = _price(x.get("price"), f"{name} {kind} LTP: price")
+        if price <= 0:
+            raise AlgoError(f"{name} {kind} LTP: enter the price")
+        out.update(steps=0, op=x["op"], price=price)
+    return out
 
 
 def atm_text(x: dict) -> str:
+    if x.get("op"):
+        return f"{x['name']} {x['kind']} LTP {x['op']} {_num(x['price'])}"
     return f"{x['name']} ATM{x['steps']:+d} {x['kind']}" if x["steps"] else f"{x['name']} ATM {x['kind']}"
 
 
@@ -245,6 +261,28 @@ def atm_pick(x: dict, chain: dict, spot: Optional[float]):
     if not 0 <= k + x["steps"] < len(strikes):
         raise AlgoError(f"{atm_text(x)}: that strike isn't listed")
     return chain[strikes[k + x["steps"]]], strikes[k]
+
+
+def price_pick(x: dict, chain: dict, ltp: dict[int, float], tick: Callable[[int], dict], strict: bool = False):
+    """(the contract, its strike) of an LTP leg: of the options whose LTP meets its condition, the closest to its price
+    (a tie: the strike nearest the money). ltp: token -> LTP; tick: the rest of its quote. Options not traded today are
+    passed over; not strict (the page, before the open): only if others have traded."""
+    rows = []
+    for k, i in chain.items():
+        p, t = round(ltp.get(i.token) or 0, 4), tick(i.token)
+        if not p or (t.get("bid") and p < t["bid"] * (1 - FAR) - 0.05) or (t.get("ask") and p > t["ask"] * (1 + FAR) + 0.05):
+            continue
+        rows.append((p, k, i, bool(t.get("volume"))))
+    if strict or any(r[3] for r in rows):
+        rows = [r for r in rows if r[3]]
+    if not rows:
+        raise AlgoError(f"{atm_text(x)}: no {x['name']} {x['kind']} of that expiry has {'traded today' if strict else 'a price yet'}")
+    ok = PRICE_OPS[x["op"]]
+    rows = [r for r in rows if ok(r[0], x["price"])]
+    if not rows:
+        raise AlgoError(f"{atm_text(x)}: no option is at that price")
+    _, k, inst, _ = min(rows, key=lambda r: (round(abs(r[0] - x["price"]), 4), r[1] if x["kind"] == "CE" else -r[1]))
+    return inst, k
 
 
 def _num(v) -> str:
@@ -331,6 +369,7 @@ class AlgoEngine:
         self._misses: dict[str, int] = {}  # order id -> order book reads in a row it was missing from
         self._gone: dict[str, tuple] = {}  # slice id -> (MISSING, row) while its order's other slices settle
         self._dirty_at = 0.0
+        self._chain_at: dict[int, float] = {}  # token of an LTP leg's strikes -> when its price was first asked for
         self._steps: dict[str, threading.Event] = {}  # algo id -> its step is running; set once the loop may go on
         self._bak = self.state_file.with_name(self.state_file.name + ".bak")
         self._no_save = False  # a corrupt file couldn't be set aside: never write over it
@@ -437,7 +476,7 @@ class AlgoEngine:
         for l in legs or []:
             atm = clean_atm(store, l["atm"]) if l.get("atm") else None
             if atm and l.get("held"):
-                raise AlgoError("a held leg is the contract you hold, not ATM")
+                raise AlgoError("a held leg is the contract you hold, not ATM or by LTP")
             strike = None
             if atm:  # its contract now; it follows the underlying until entry
                 inst, strike = self.atm_contract(atm)
@@ -449,9 +488,10 @@ class AlgoEngine:
                 raise AlgoError(f"{inst.symbol} is an index and can't be traded")
             held = bool(l.get("held"))
             # an ATM leg may be on another leg's contract now: only what it is at entry counts (_settle_atm)
-            if (inst.token, held, bool(atm)) in seen:
+            key = tuple(atm.values()) if atm and atm.get("op") else (inst.token, held, bool(atm))
+            if key in seen:
                 raise AlgoError(f"{atm_text(atm) if atm else inst.symbol} is a{' held' if held else ' new'} leg twice; remove one")
-            seen.add((inst.token, held, bool(atm)))
+            seen.add(key)
             side = str(l.get("side", "BUY")).upper()
             if side not in ("BUY", "SELL"):
                 raise AlgoError("leg side must be BUY or SELL")
@@ -485,7 +525,7 @@ class AlgoEngine:
         """The order type on an ATM leg: its price can't be typed, the contract isn't known yet."""
         otype = str(x.get("order_type") or "MARKET").upper()
         if otype not in ("MARKET", "LIMIT"):
-            raise AlgoError(f"{what}: an ATM leg's order is MARKET, or LIMIT at the LTP when it is sent")
+            raise AlgoError(f"{what}: an ATM / LTP leg's order is MARKET, or LIMIT at the LTP when it is sent")
         return otype
 
     def _clean_rules(self, rules: list[dict], mode: str, key: str, legs: list[dict]) -> list[dict]:
@@ -513,7 +553,7 @@ class AlgoEngine:
                     raise AlgoError(f"{what}: pick the instrument for each order")
                 floats = leg is not None and bool(legs[leg].get("atm"))
                 if floats and key == "entry_rules":
-                    raise AlgoError(f"{what}: an ATM leg's contract is only set at entry; pick another instrument")
+                    raise AlgoError(f"{what}: an ATM / LTP leg's contract is only set at entry; pick another instrument")
                 inst = store.get(legs[leg]["token"] if leg is not None else _whole(x.get("token") or 0, f"{what}: instrument"))
                 if not inst:
                     raise AlgoError(f"{what}: pick the instrument for each order")
@@ -592,14 +632,25 @@ class AlgoEngine:
             a["entry_rules"] = []
         for r in a["rules"]:  # legs changed without the rules
             if any(x.get("leg") is not None and not (x["leg"] < len(a["legs"]) and a["legs"][x["leg"]].get("atm")) for x in r["actions"]):
-                raise AlgoError("a rule's order is on an ATM leg that was removed; pick its instrument again")
+                raise AlgoError("a rule's order is on an ATM / LTP leg that was removed; pick its instrument again")
         return a
 
     # ---------------------------------------------------------------- ATM legs
     def atm_contract(self, x: dict):
         """(contract, ATM strike) of an ATM leg's definition now; the underlying's price is asked for if it isn't
-        streaming yet."""
+        streaming yet. An LTP leg's: (contract, its strike), from the prices of all its strikes."""
         chain, und = atm_chain(self.data.instruments, x)
+        if x.get("op"):
+            toks = [i.token for i in chain.values()]
+            self.data.subscribe(toks)
+            new = [t for t in toks if self._ltp(t) is None and _now() - self._chain_at.get(t, 0) > 60]
+            if new:
+                try:
+                    self.data.quotes(new)
+                except Exception as e:
+                    log.warning("quotes of the %s strikes failed: %s", x["name"], e)
+                self._chain_at.update(dict.fromkeys(new, _now()))
+            return self._pick_price(x, chain)
         self.data.subscribe([und.token])
         if self._ltp(und.token) is None:
             try:
@@ -607,6 +658,10 @@ class AlgoEngine:
             except Exception as e:
                 log.warning("quote of %s failed: %s", und.symbol, e)
         return atm_pick(x, chain, self._ltp(und.token))
+
+    def _pick_price(self, x: dict, chain: dict, ltp: Optional[dict] = None, strict: bool = False):
+        ltp = {i.token: self._ltp(i.token) for i in chain.values()} if ltp is None else ltp
+        return price_pick(x, chain, ltp, lambda t: self.hub.latest.get(t) or {}, strict)
 
     def _set_contract(self, a: dict, n: int, inst, strike: float) -> None:
         """Leg n is on this contract now, and with it the rule orders on that leg."""
@@ -624,7 +679,8 @@ class AlgoEngine:
                     self.ev.reset(f"{a['id']}:{prefix}{k}")
 
     def _follow_atm(self, a: dict) -> None:
-        """Until entry, ATM legs follow the underlying (streamed prices only; without one they stay as they are)."""
+        """Until entry, ATM legs follow the underlying and LTP legs their strikes' prices (streamed prices only;
+        without them they stay as they are)."""
         if a.get("_busy") or a["state"] not in ("draft", "waiting", "stopped", "done"):
             return
         for n, l in enumerate(a["legs"]):
@@ -632,8 +688,18 @@ class AlgoEngine:
                 continue
             try:
                 chain, und = atm_chain(self.data.instruments, l["atm"])
-                self.data.subscribe([und.token])
-                inst, strike = atm_pick(l["atm"], chain, self._ltp(und.token))
+                if l["atm"].get("op"):
+                    toks = [i.token for i in chain.values()]
+                    if a["state"] != "waiting" and not self.data.has_room(len(toks)):
+                        continue
+                    self.data.subscribe(toks)
+                    # not by some of the strikes only: the first prices are still coming in
+                    if any(self._ltp(t) is None and _now() - self._chain_at.setdefault(t, _now()) < CHAIN_WAIT for t in toks):
+                        continue
+                    inst, strike = self._pick_price(l["atm"], chain)
+                else:
+                    self.data.subscribe([und.token])
+                    inst, strike = atm_pick(l["atm"], chain, self._ltp(und.token))
             except AlgoError:
                 continue
             if inst.token != l["token"] or strike != l.get("atm_strike"):
@@ -648,6 +714,7 @@ class AlgoEngine:
         tick = lambda t: self.hub.latest.get(t) or {}
         old = [t for t in dict.fromkeys(tokens) if _now() - tick(t).get("ts", 0) > FRESH_SECONDS]
         got = {}
+        a["_quotes_failed"] = False
         if old:
             gen = a.get("_gen", 0)
             a["_busy"] = True
@@ -656,6 +723,7 @@ class AlgoEngine:
                 got = self.data.quotes(old) or {}
             except Exception as e:
                 log.warning("quotes at entry failed: %s", e)
+                a["_quotes_failed"] = True
             finally:
                 self.lock.acquire()
                 a["_busy"] = False
@@ -672,19 +740,28 @@ class AlgoEngine:
         return out
 
     def _settle_atm(self, a: dict) -> bool:
-        """Right before entry: every ATM leg's contract with the underlying where it is now, and its LIMIT price.
+        """Right before entry: every ATM / LTP leg's contract by the prices now, and its LIMIT price.
         False (nothing sent, the algo stopped) if one can't be worked out."""
         todo = [(n, l) for n, l in enumerate(a["legs"]) if l.get("atm") and l["status"] == "pending"]
         if not todo:
             return True
         try:
             chains = {n: atm_chain(self.data.instruments, l["atm"]) for n, l in todo}
-            spot = self._ltp_now(a, [und.token for _, und in chains.values()])
+            want = {n: [i.token for i in chains[n][0].values()] if l["atm"].get("op") else [chains[n][1].token] for n, l in todo}
+            now = self._ltp_now(a, list(dict.fromkeys(t for toks in want.values() for t in toks)))
             for n, l in todo:
                 chain, und = chains[n]
-                inst, strike = atm_pick(l["atm"], chain, spot.get(und.token))
+                if l["atm"].get("op"):
+                    # a strike whose price couldn't be read might be the one (an LTP of 0: never traded)
+                    if a["_quotes_failed"] and any(t not in now and self._ltp(t) != 0 for t in want[n]):
+                        raise AlgoError(f"{atm_text(l['atm'])}: the prices of its strikes couldn't be read")
+                    inst, strike = self._pick_price(l["atm"], chain, now, strict=True)
+                    by = f"LTP {now[inst.token]:,.2f}"
+                else:
+                    inst, strike = atm_pick(l["atm"], chain, now.get(und.token))
+                    by = f"{und.symbol} at {now[und.token]:,.2f}"
                 self._set_contract(a, n, inst, strike)
-                self._log(a, f"Leg {n + 1}: {atm_text(l['atm'])} is {inst.symbol} ({und.symbol} at {spot[und.token]:,.2f})", save=False)
+                self._log(a, f"Leg {n + 1}: {atm_text(l['atm'])} is {inst.symbol} ({by})", save=False)
             new = [l["symbol"] for l in a["legs"] if not l.get("held")]
             twice = next((s for s in new if new.count(s) > 1), None)
             if twice:

@@ -345,11 +345,11 @@ def contracts(name: str, expiry: Optional[str] = None):
 
 
 @app.get("/api/atm")
-def atm(request: Request, name: str, kind: str, steps: int = 0, expiry: str = ""):
-    """The contract an ATM leg is on now (expiry empty: the nearest), with the ATM strike."""
+def atm(request: Request, name: str, kind: str, steps: int = 0, expiry: str = "", op: str = "", price: float = 0):
+    """The contract an ATM leg is on now (expiry empty: the nearest), with the ATM strike. op and price: an LTP leg's."""
     _require_ready()
     try:
-        x = clean_atm(data.instruments, {"name": name, "kind": kind, "steps": steps, "expiry": expiry})
+        x = clean_atm(data.instruments, {"name": name, "kind": kind, "steps": steps, "expiry": expiry, "op": op, "price": price})
         inst, strike = _desk(request).algos.atm_contract(x)
     except AlgoError as e:
         raise HTTPException(400, str(e))
