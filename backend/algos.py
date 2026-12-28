@@ -592,6 +592,8 @@ class AlgoEngine:
         }
         migrate(a)
         a["name"] = str(body.get("name") or a.get("name") or "Algo")[:60]
+        if body.get("description") is not None or "description" not in a:  # the user's note on it
+            a["description"] = str(body.get("description") or "").strip()[:2000]
         mode = str(body.get("mode") or a.get("mode") or "enter")
         if mode == "monitor":  # the old mode: held legs of an enter algo
             mode = "enter"

@@ -281,8 +281,9 @@ table.grid tr:hover td { background: var(--row-hover); }
 .legs select, .legs input { background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; padding: 1px 4px; max-width: 100px; }
 .legs input.n { width: 72px; text-align: right; }
 .legs input.lots { width: 48px; text-align: right; }
-/* the arrows show over the number on hover, instead of keeping room beside it */
-.legs input.n::-webkit-inner-spin-button { margin-left: -15px; }
+/* no arrows: they cover the number or take its room (the up / down keys step it) */
+.legs input.n, .legs2 input.lg-px { appearance: textfield; }
+.legs input.n::-webkit-inner-spin-button, .legs2 input.lg-px::-webkit-inner-spin-button { appearance: none; margin: 0; }
 .pill { border: 0; border-radius: 3px; padding: 2px 8px; font-weight: 700; font-size: 11px; cursor: pointer; color: #fff; }
 .pill.BUY { background: var(--buy); }
 .pill.SELL { background: var(--sell); }
@@ -350,7 +351,7 @@ table.grid td.l, table.grid th.l { text-align: left; }
 /* ---------- algos ---------- */
 .algo-split { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(180px, var(--al-list-w, clamp(180px, 23%, 300px)), 45%) 5px minmax(0, 1fr); }
 .algo-list { overflow-y: auto; background: var(--panel); }
-.algo-card { padding: 4px 10px; border-bottom: 1px solid var(--border); cursor: pointer; display: grid; gap: 1px; }
+.algo-card { padding: 4px 10px; border-bottom: 1px solid var(--border); cursor: pointer; display: grid; grid-template-columns: minmax(0, 1fr); gap: 1px; }
 .algo-card:hover { background: var(--panel-2); }
 .algo-card.sel { background: var(--panel-3); box-shadow: inset 3px 0 0 var(--accent); }
 .algo-card .row { display: flex; align-items: center; gap: 8px; }
@@ -369,6 +370,14 @@ table.grid td.l, table.grid th.l { text-align: left; }
 #bk-items select { width: auto; }
 .bk-pick { display: grid; gap: 6px; max-height: 260px; overflow-y: auto; }
 .bk-pick .btn { display: flex; justify-content: space-between; gap: 10px; text-align: left; }
+/* an optional note on the algo, shut unless opened */
+.ad-desc { padding: 3px 10px; border-bottom: 1px solid var(--border); font-size: 12px; }
+.ad-desc summary { cursor: pointer; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ad-desc summary span { color: var(--text); margin-left: 8px; }
+.ad-desc[open] summary span { display: none; }
+.ad-desc textarea { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 3px; min-height: 52px; max-height: 240px; resize: vertical; field-sizing: content;
+  background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 4px 7px; font: inherit; outline: none; }
+.ad-desc textarea:focus { border-color: var(--accent); }
 /* list on top: one row of algo tabs above the editor */
 .algo-split.top { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }
 .algo-split.top > .splitter { display: none; }
@@ -404,8 +413,8 @@ table.legs2 td, table.legs2 th { padding: 2px 4px; }
 .ad-sec .legs2.lg select, .ad-sec .legs2.lg input { padding: 1px 3px; }
 .ad-sec .legs2.lg input[type=number]:not(.px-in) { width: 48px; }
 .ad-sec .legs2.lg input.qty-in[type=number] { width: 56px; }
-.ad-sec .legs2.lg input.lg-px[type=number] { width: 74px; font-size: 13px; }
-.legs2 input.lg-px::-webkit-inner-spin-button { margin-left: -15px; }
+.lg-pick select, .ad-sec .legs2 .lg-pick input { height: 21px; box-sizing: border-box; }
+.ad-sec .legs2.lg input.lg-px[type=number] { width: 74px; text-align: left; padding: 1px 7px; }
 .legs2.lg .lst { white-space: normal; min-width: 40px; }
 .ad-sec .legs2.lg .otype { flex-wrap: wrap; max-width: 170px; }
 .lg-namebox { position: relative; }
@@ -671,12 +680,14 @@ th.sortable { cursor: pointer; user-select: none; }
   .chain td.oi { min-width: 50px; }
   .chain td.ltp { min-width: 86px; }
   /* a leg's instrument on more lines, so its other columns stay in view */
-  .lg-pick { flex-wrap: wrap; width: 162px; }
+  .algo-split:not(.top) .algo-card { padding-inline: 7px 5px; }
+  .algo-split:not(.top) .algo-card .row { gap: 4px; }
+  .lg-pick { flex-wrap: wrap; width: 166px; }
   .algo-split:not(.top):not(.bk-split) { grid-template-columns: clamp(140px, var(--al-list-w, 148px), 45%) 5px minmax(0, 1fr); }
   .legs2.lg td, .legs2.lg th { padding: 2px; }
   .ad-sec .legs2.lg input[type=number]:not(.px-in) { width: 40px; }
   .ad-sec .legs2.lg input.qty-in[type=number] { width: 48px; }
-  .ad-sec .legs2.lg input.lg-px[type=number] { width: 52px; padding: 1px 2px; }
+  .ad-sec .legs2.lg input.lg-px[type=number] { width: 56px; padding: 1px 2px; }
   .ad-sec .legs2.lg select.lg-op { padding: 1px 0; width: 39px; }
   .legs2.lg .lst { min-width: 0; }
   .algo-split.bk-split:not(.top) { grid-template-columns: clamp(130px, var(--bk-list-w, 140px), 45%) 5px minmax(0, 1fr); }

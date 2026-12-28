@@ -20,7 +20,7 @@ const legBody = (l) => ({ token: l.token, side: l.side, lots: Number(l.lots), he
   price: l.atm ? 0 : Number(l.price) || 0, trigger_price: l.atm ? 0 : Number(l.trigger_price) || 0, atm: l.atm || null });
 // an ATM leg: { name, kind, steps, expiry ("" nearest) }; its contract follows the underlying until entry
 // an LTP leg: op and price too; the option whose LTP is closest to the price on that side of it, until entry
-const PRICE_OPS = [[">", "above"], [">=", "at or above"], ["<", "below"], ["<=", "at or below"]];
+const PRICE_OPS = [">=", "<="];
 const atmKey = (x) => `${x.name}|${x.kind}|${x.steps}|${x.expiry}|${x.op ? `${x.op}${x.price}` : ""}`;
 const atmText = (x) => x.op ? `${x.name} ${x.kind} LTP ${x.op} ${x.price}` : `${x.name} ATM${x.steps ? `${x.steps > 0 ? "+" : ""}${x.steps}` : ""} ${x.kind}`;
 const legText = (l) => (l.atm ? atmText(l.atm) : l.symbol);
@@ -121,7 +121,13 @@ function makePanel(isAlerts) {
     if (A.list.length) select(A.list[0].id); else renderEmpty();
   }
 
-  const update = (list) => { A.list = mine(list); renderList(); patchLive(); };
+  // a pushed list may have been made just before the last save or delete here: that one stays saved / deleted
+  const update = (list) => {
+    const last = A.last && Date.now() - A.last.at < 3000 ? A.last : null;
+    A.list = mine(list).filter((a) => a.id !== last?.gone);
+    if (last?.made && !A.list.some((a) => a.id === last.made.id)) A.list.push(last.made);
+    renderList(); patchLive();
+  };
 
   const current = () => A.list.find((a) => a.id === A.sel);
   const legsEditable = (a) => !a || (["draft", "done", "stopped"].includes(a.state) && !a.legs.some((l) => l.status === "open"));
@@ -193,7 +199,7 @@ function makePanel(isAlerts) {
 
   function toForm(a) {
     return {
-      id: a.id, name: a.name, mode: a.mode, product: a.product,
+      id: a.id, name: a.name, description: a.description || "", mode: a.mode, product: a.product,
       // srv: its place in the saved algo
       legs: a.legs.map((l, srv) => ({ srv, atm: l.atm ? { ...l.atm } : null, atm_strike: l.atm_strike ?? null, name: l.name, expiry: l.expiry, strike: l.strike, token: l.token, symbol: l.symbol, side: l.side, lots: l.lots, lot_size: l.lot_size, kind: l.kind, exchange: l.exchange, multiplier: l.multiplier || 1, held: !!l.held, max_qty: l.max_qty || null, tick_size: l.tick_size || null,
         order_type: l.order_type || "MARKET", price: l.price || 0, trigger_price: l.trigger_price || 0 })),
@@ -204,7 +210,7 @@ function makePanel(isAlerts) {
 
   function select(id) {
     if (A.dirty && !confirm("Discard unsaved changes?")) return;
-    A.sel = id; A.dirty = false; A.picker = null;
+    A.sel = id; A.dirty = false; A.picker = null; A.descOpen = false;
     const a = current();
     A.form = a ? toForm(a) : null;
     renderList();
@@ -213,10 +219,13 @@ function makePanel(isAlerts) {
 
   const newRule = (then) => ({ name: "", when: "", then, times: 1, stop: false, basket: "", actions: [] });
 
+  // New algo 1, 2, 3…: one after the highest number in use
+  const newName = () => `New ${noun} ${1 + Math.max(0, ...A.list.map((a) => Number(new RegExp(`^New ${noun} (\\d{1,6})$`, "i").exec(a.name.trim())?.[1] || 0)))}`;
+
   function newAlgo() {
     if (A.dirty && !confirm("Discard unsaved changes?")) return;
-    A.sel = null; A.dirty = true; A.picker = null;
-    A.form = { id: null, name: `New ${noun}`, mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or" };
+    A.sel = null; A.dirty = true; A.picker = null; A.descOpen = false;
+    A.form = { id: null, name: newName(), description: "", mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or" };
     renderList();
     renderDetail();
   }
@@ -323,7 +332,7 @@ function makePanel(isAlerts) {
 
   function payload() {
     const f = A.form;
-    const body = { name: f.name, mode: f.mode, product: f.product };
+    const body = { name: f.name, description: f.description, mode: f.mode, product: f.product };
     if (!ACTIVE.includes(current()?.state)) {
       const out = (r, then) => ({ name: r.name, when: r.when, then, times: Number(r.times), stop: !!r.stop, basket: then === "basket" ? r.basket : "",
         actions: then === "orders" ? r.actions.map((x) => ({ token: Number(x.token), leg: x.leg ?? null, side: x.side, qty: x.side === "CLOSE" ? 0 : Number(x.qty),
@@ -346,7 +355,9 @@ function makePanel(isAlerts) {
       // the order types as the server kept them: a server still running older code drops them
       const lost = (body.legs || []).flatMap((l, i) => ((a.legs[i]?.order_type || "MARKET") !== l.order_type ? [a.legs[i]?.symbol || `leg ${i + 1}`] : []));
       if ((body.legs || []).some((l, i) => l.atm && l.atm.op !== a.legs[i]?.atm?.op || l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM / LTP. Restart the server: it is running older code.", "err");
+      if (body.description.trim() && !a.description) toast("Saved, but the server didn't keep the description. Restart the server: it is running older code.", "err");
       if (lost.length) toast(`Saved, but the server didn't keep the order type of ${lost.join(", ")}. Restart the server: it is running older code.`, "err");
+      if (!A.form.id) A.last = { made: a, at: Date.now() };
       upsert(a);
       A.sel = a.id; A.form = toForm(a); A.dirty = false;
       renderList(); renderDetail();
@@ -458,6 +469,7 @@ function makePanel(isAlerts) {
     if (kind === "delete") {
       if (!confirm(`Delete "${a.name}"?`)) return;
       try { await api(`/api/algos/${a.id}`, { method: "DELETE" }); } catch (e) { toast(e.message, "err"); return; }
+      A.last = { gone: a.id, at: Date.now() };
       A.list = A.list.filter((x) => x.id !== a.id); A.dirty = false;
       A.list.length ? select(A.list[0].id) : (A.sel = null, A.form = null, renderList(), renderEmpty());
       return;
@@ -532,6 +544,7 @@ function makePanel(isAlerts) {
       el("div", { class: "ad-head" }, name, el("span", { class: `st ${state}`, "data-live": "state" }, a ? stateText(a) : "unsaved"), el("div", { class: "spacer" }), ...btns),
     ];
     if (a && state !== "draft") parts.push(el("div", { class: "live", id: `${P}-live` }));
+    parts.push(secDesc(f));
     if (isAlerts) parts.push(secLegs(f, a), secRules(f, "rules"));
     else parts.push(secMode(f, a), secLegs(f, a), secRules(f, "entry_rules"), secRules(f, "rules"));
     if (a) parts.push(el("div", { class: "ad-sec" }, el("h3", {}, "Activity"), el("div", { class: "alog", id: `${P}-log` })));
@@ -550,6 +563,14 @@ function makePanel(isAlerts) {
   function seg(options, value, onpick, disabled = false) {
     return el("div", { class: "seg" }, ...options.map(([v, label]) =>
       el("button", { class: v === value ? "on" : "", disabled, onclick: () => { if (!disabled) onpick(v); } }, label)));
+  }
+
+  // an optional note; shut, it shows as one line
+  function secDesc(f) {
+    const line = el("span", {}, f.description);
+    return el("details", { class: "ad-desc", open: !!A.descOpen, ontoggle: (e) => { if (e.target.isConnected) A.descOpen = e.target.open; } },
+      el("summary", {}, "Description", line),
+      el("textarea", { maxlength: "2000", placeholder: "Optional", oninput: (e) => { f.description = e.target.value; line.textContent = f.description; touch(); } }, f.description));
   }
 
   function secMode(f, a) {
@@ -784,7 +805,7 @@ function makePanel(isAlerts) {
           if (r) exact(r[kind === "CE" ? 1 : 2]).catch(failed);
         }));
         if (l.atm?.op) {
-          out.push(sel("lg-op", "LTP above / below the price; the closest option is picked", PRICE_OPS.map(([o]) => [o, o]), l.atm.op, (v) => setAtm(f, l, { ...l.atm, op: v })));
+          out.push(sel("lg-op", "At or above / at or below the price; the closest option is picked", [...new Set([...PRICE_OPS, l.atm.op])].map((o) => [o, o]), l.atm.op, (v) => setAtm(f, l, { ...l.atm, op: v })));
           out.push(el("input", { type: "number", class: `lg-px ${l.atm.price > 0 ? "" : "bad"}`, min: "0", step: "0.05", placeholder: "LTP", title: "Option's LTP at entry", value: l.atm.price || "",
             // not redrawn while typed: the row keeps the cursor, and a click on Save lands
             oninput: (e) => { l.atm = { ...l.atm, price: Number(e.target.value) || 0 }; l.err = l.atm.price > 0 ? "" : "enter its LTP"; e.target.classList.toggle("bad", !!l.err); touch(); },
