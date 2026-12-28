@@ -5,6 +5,7 @@ import { callAt, argTexts, callIn, calls } from "../formula.js";
 import { underlyings, functions } from "./data.js";
 import { UNITS, intervalText, instRef, legText, INPUTS, TEXT_KINDS, OPERATORS } from "./text.js";
 
+/** @param {Ui} ui @returns {FormulaBoxPart} */
 export function formulaBoxPart(ui) {
   const { A } = ui;
 
@@ -123,7 +124,7 @@ export function formulaBoxPart(ui) {
           const list = hitList(f, p, () => f.value, (h) => {
             if (h.fn) { set(n, ""); fill(n); write(n); insertFn(h.fn, 0, true); return; }
             f.value = h.ref; set(n, h.ref); next(n);
-          });
+          }, () => next(n));
           f.addEventListener("input", () => { set(n, f.value); list.show(); });
           f.addEventListener("focus", () => { if (!f.value) list.show(); });
           f.addEventListener("keydown", onKey(n));
@@ -144,28 +145,31 @@ export function formulaBoxPart(ui) {
       for (let n = 0; n < count; n++) addRow(n);
     }
 
-    // a list under an input box: what matches as it is typed; Enter, Tab or a click takes one
-    function hitList(box, p, typed, take) {
+    // a list under an input box: what matches as it is typed; Enter, Tab or a click takes one. none(): Enter, but nothing matches
+    function hitList(box, p, typed, take, none = () => {}) {
       const node = el("div", { class: "xp-results fn-menu hidden" });
-      let hits = [], on = -1, seq = 0, timer = null;
-      const shut = () => { seq++; clearTimeout(timer); hits = []; node.classList.add("hidden"); };
+      let hits = [], on = -1, seq = 0, timer = null, late = false, enter = false;  // late: the list is of an earlier text; enter: pressed meanwhile
+      const shut = () => { seq++; clearTimeout(timer); late = enter = false; hits = []; node.classList.add("hidden"); };
       const mark = () => [...node.children].forEach((x, k) => { x.classList.toggle("on", k === on); if (k === on) x.scrollIntoView({ block: "nearest" }); });
       const show = () => {
         const mine = ++seq, w = typed();
+        late = true; enter = false;
         clearTimeout(timer);
         timer = setTimeout(async () => {
           let found = [];
           try { found = await inputHits(p, w, legs); } catch { /* it can still be typed */ }
           if (mine !== seq || document.activeElement !== box) return;
-          hits = found; on = w.trim() ? 0 : -1;
+          late = false; hits = found; on = w.trim() ? 0 : -1;
           node.classList.toggle("hidden", !hits.length);
           node.replaceChildren(...hits.map((h) => el("div", { class: "xp-hit", onmousedown: (e) => { e.preventDefault(); shut(); take(h); } },
             el("code", {}, h.label), el("span", { class: "muted" }, h.note || ""))));
           mark();
+          if (enter) { const h = hits[on]; shut(); if (h) take(h); else none(); }
         }, w.trim() && p.kind === "inst" ? 150 : 0);
       };
       box.addEventListener("blur", shut);
       box.addEventListener("keydown", (e) => {
+        if (late && (e.key === "Enter" || e.key === "Tab") && typed().trim()) { e.preventDefault(); enter = true; return; }
         if (!hits.length) return;
         if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); on = e.key === "ArrowDown" ? (on + 1) % hits.length : (Math.max(on, 0) + hits.length - 1) % hits.length; mark(); }
         else if ((e.key === "Enter" || e.key === "Tab") && on >= 0) { e.preventDefault(); const h = hits[on]; shut(); take(h); }
@@ -224,6 +228,7 @@ export function formulaBoxPart(ui) {
         el("code", {}, f.sig), el("span", { class: "muted" }, f.desc))));
       menu.classList.remove("hidden"); mark();
     };
+    /** @param {Fn} f */
     const accept = (f) => { const n = word.length; remember(); shut(); insertFn(f, n); };
     input.addEventListener("input", () => { out.textContent = ""; suggest(); hint(); });
     ["keyup", "click", "focus"].forEach((ev) => input.addEventListener(ev, () => hint()));

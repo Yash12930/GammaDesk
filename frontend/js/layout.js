@@ -20,7 +20,7 @@ const SIDES = ["left", "right"];
 const OTHER = { left: "right", right: "left" };
 
 let L = null;            // {left: [ids], right: [ids], active: {left, right}}
-let onChange = () => {};
+let onChange = (/** @type {Set<string>} */ _shown) => {};
 let hidden = localStorage.getItem(HIDE) === "1";  // the left side
 let dragging = null;     // id of the tab being dragged
 let menu = null;

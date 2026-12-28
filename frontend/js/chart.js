@@ -5,6 +5,7 @@ import { openTicket } from "./orders.js";
 import { css, onTheme, alpha } from "./theme.js";
 import { openChain } from "./chain.js";
 import { showPanel } from "./layout.js";
+import { typing } from "./typing.js";
 
 export const IST = 19800; // seconds; lightweight-charts renders UTC, so shift times to show IST
 export const STEP = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1D": 86400, "1W": 604800 };
@@ -101,8 +102,8 @@ export function initChart(niftyInst, sensexInst = null) {
 
 // any instrument: type a name, pick from the list (arrow keys and Enter work too)
 export function instrumentSearch(input, box, onPick) {
-  let timer = null, results = [], sel = 0;
-  const close = () => { box.classList.add("hidden"); results = []; };
+  let results = [], sel = 0;
+  const close = () => { list.stop(); box.classList.add("hidden"); results = []; };
   const pick = (i) => { close(); input.value = ""; input.blur(); onPick(i); };
   const draw = () => {
     box.replaceChildren(...(results.length ? results.map((i, k) => el("div", { class: `res ${k === sel ? "sel" : ""}`, onmousedown: (e) => { e.preventDefault(); pick(i); } },
@@ -110,22 +111,15 @@ export function instrumentSearch(input, box, onPick) {
       : [el("div", { class: "empty" }, "No results")]));
     box.classList.remove("hidden");
   };
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    const q = input.value.trim();
-    if (!q) { close(); return; }
-    timer = setTimeout(async () => {
-      try { results = await api(`/api/search?q=${encodeURIComponent(q)}&limit=25&options=true`); sel = 0; draw(); } catch (e) { toast(e.message, "err"); }
-    }, 150);
-  });
-  input.addEventListener("keydown", (e) => {
+  const list = typing(input, (q) => api(`/api/search?q=${encodeURIComponent(q)}&limit=25&options=true`), (hits) => { results = hits; sel = 0; draw(); }, () => close());
+  input.addEventListener("keydown", async (e) => {
     if (e.key === "Escape") { close(); input.blur(); return; }
+    if (e.key === "Enter") { if (await list.ready() && results.length) pick(results[sel]); return; }
     if (!results.length) return;
     if (e.key === "ArrowDown") { sel = Math.min(sel + 1, results.length - 1); draw(); e.preventDefault(); }
     else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
-    else if (e.key === "Enter") pick(results[sel]);
   });
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) close(); }, 150));
 }
 
 // only for something with an option chain: an F&O stock or index, or one of its futures / options

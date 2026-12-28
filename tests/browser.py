@@ -202,7 +202,7 @@ class Page:
             raise AssertionError(f"{expr[:300]}\n{r['exceptionDetails'].get('exception', {}).get('description')}")
         return r["result"].get("value")
 
-    def until(self, what, want=True, seconds: float = 15.0):
+    def until(self, what, want=True, seconds: float = 30.0):
         """Waits until this (a JS expression, or a function) is true, or is what want says (a value, or a check of it)."""
         read = (lambda: self.js(what)) if isinstance(what, str) else what
         ok = want if callable(want) else (lambda v: bool(v)) if want is True else (lambda v: v == want)

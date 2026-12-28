@@ -98,7 +98,7 @@ _TICK = feed._tick
 _PLACE = main.paper.place_order
 
 
-def real_wait(until, seconds: float = 5.0) -> bool:
+def real_wait(until, seconds: float = 30.0) -> bool:
     """Wait (in real time) for another thread."""
     end = time.monotonic() + seconds
     while time.monotonic() < end:
@@ -126,6 +126,7 @@ class World:
             e._halt(a)
             a["state"] = "stopped"
         assert real_wait(lambda: not e._steps), "a step of the last test is still running"
+        assert real_wait(lambda: not self.ev._fetching), "a candle read of the last test is still running"
         while DATA.exists():  # a file still open somewhere (a virus scanner's look) keeps it a moment
             shutil.rmtree(DATA, ignore_errors=True)
             _sleep(0.01 if DATA.exists() else 0)

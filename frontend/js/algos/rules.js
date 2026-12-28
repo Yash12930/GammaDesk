@@ -2,13 +2,16 @@
 import { api } from "../api.js";
 import { getBaskets } from "../baskets.js";
 import { el, isLotQty, instLabel } from "../fmt.js";
+import { typing } from "../typing.js";
 import { ACTIVE, seg, newRule, needTrig, legText } from "./text.js";
 
+/** @param {Ui} ui @returns {RulesPart} */
 export function rulesPart(ui) {
   const { isAlerts, noun } = ui;
 
   // One rule list as a section: key "entry_rules" (an Enter algo's entry) or "rules" (exit). Joined by OR: each rule
   // acts when it is TRUE; by AND: they act together when every one is TRUE.
+  /** @param {Form} f */
   function secRules(f, key) {
     const a = ui.current();
     const editable = !ACTIVE.includes(a?.state);
@@ -75,6 +78,7 @@ export function rulesPart(ui) {
   }
 
   // one order of a custom rule: instrument (a leg, or any other), BUY / SELL / close, quantity in units
+  /** @param {FormRule} r @param {RuleOrder} x @param {number} k */
   function actionRow(r, x, k, legInsts, onLeg) {
     const hint = el("span", { class: "muted", style: "font-size:11px" });
     // as typed: a quantity off a lot multiple stays red and blocks Save / Start
@@ -84,7 +88,7 @@ export function rulesPart(ui) {
       const ok = x.side === "CLOSE" || isLotQty(x.qty, lot);
       qty.hidden = x.side === "CLOSE";
       qty.classList.toggle("bad", !ok && !!x.qty);
-      hint.textContent = x.side === "CLOSE" ? "all held at that moment" : !x.qty ? "" : ok ? (lot > 1 ? `= ${x.qty / lot} lot(s)` : "") : `multiple of ${lot}`;
+      hint.textContent = x.side === "CLOSE" ? "all held at that moment" : !x.qty ? "" : ok ? (lot > 1 ? `= ${Number(x.qty) / lot} lot(s)` : "") : `multiple of ${lot}`;
     };
     const isOn = ({ l, n }) => (l.atm ? x.leg === n : x.leg == null && Number(l.token) === Number(x.token));
     const mine = legInsts.find(isOn), others = x.token && !mine ? [x] : [];
@@ -104,18 +108,12 @@ export function rulesPart(ui) {
     // search any tradable instrument
     const q = el("input", { type: "text", class: "in", placeholder: "Search: NIFTY 26000 CE, RELIANCE…", style: "width:260px" });
     const res = el("div", { class: "xp-results hidden" });
-    let t = null;
-    q.addEventListener("input", () => {
-      clearTimeout(t);
-      t = setTimeout(async () => {
-        if (!q.value.trim()) { res.classList.add("hidden"); return; }
-        const hits = (await api(`/api/search?q=${encodeURIComponent(q.value)}&limit=30&options=true`)).filter((i) => i.tradable);
-        res.replaceChildren(...(hits.length ? hits.map((i) => el("div", { class: "xp-hit", onclick: () => {
-          Object.assign(x, { leg: null, token: i.token, symbol: i.symbol, lot_size: i.lot_size, tick_size: i.tick_size }); if (!x.qty) x.qty = i.lot_size; ui.touch(); ui.renderDetail();
-        } }, el("span", {}, instLabel(i)), el("span", { class: "muted" }, `${i.exchange} · ${i.symbol}`))) : [el("div", { class: "muted", style: "padding:6px 10px" }, "No match")]));
-        res.classList.remove("hidden");
-      }, 150);
-    });
+    typing(q, async (text) => (await api(`/api/search?q=${encodeURIComponent(text)}&limit=30&options=true`)).filter((i) => i.tradable), (hits) => {
+      res.replaceChildren(...(hits.length ? hits.map((i) => el("div", { class: "xp-hit", onclick: () => {
+        Object.assign(x, { leg: null, token: i.token, symbol: i.symbol, lot_size: i.lot_size, tick_size: i.tick_size }); if (!x.qty) x.qty = i.lot_size; ui.touch(); ui.renderDetail();
+      } }, el("span", {}, instLabel(i)), el("span", { class: "muted" }, `${i.exchange} · ${i.symbol}`))) : [el("div", { class: "muted", style: "padding:6px 10px" }, "No match")]));
+      res.classList.remove("hidden");
+    }, () => res.classList.add("hidden"));
     search.append(q, res);
     if (!x.token) search.hidden = false;
     const row = el("div", { class: "act-row" }, inst, search,
@@ -127,6 +125,7 @@ export function rulesPart(ui) {
     return row;
   }
 
+  /** @param {AlgoRule} r @param {Algo} a */
   function ruleStateText(r, a) {
     if (!ACTIVE.includes(a.state) && !r.fired) return "";
     const now = r.error ? `⚠ ${r.error}` : r.now === true ? "TRUE now" : r.now === false ? "FALSE now" : "";

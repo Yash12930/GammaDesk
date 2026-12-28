@@ -1,7 +1,7 @@
 // Pairs tab: two instruments, their price ratio (A / B) and their rolling correlation, as four charts that scroll,
 // zoom and point together. The server sends both on the bars they share; everything else is worked out here, so the
 // window and the live ticks need no new request.
-import { api, Feed } from "./api.js";
+import { api, Feed, query } from "./api.js";
 import { px, pct, cls, el, instLabel, toast } from "./fmt.js";
 import { css, onTheme } from "./theme.js";
 import { IST, STEP, mondayOf, themeOptions, candleColors, instrumentSearch } from "./chart.js";
@@ -199,7 +199,7 @@ async function load(reset) {
   loadedAt = Date.now();
   if (reset) $("pr-status").textContent = "Loading…";
   try {
-    const d = await api(`/api/pair?${new URLSearchParams(asked)}`);
+    const d = await api(`/api/pair?${query(asked)}`);
     if (mine !== seq) return;
     inst = { a: d.a, b: d.b };
     paintNames();
@@ -281,7 +281,7 @@ function calc() {
   const days = D.daily, x = basisOf(days.map((r) => r[1])), y = basisOf(days.map((r) => r[2]));
   const end = days.length ? days[days.length - 1][0] : 0;
   D.periods = PERIODS.map(([label, back]) => {
-    const start = end - back * 86400;
+    const start = end - Number(back) * 86400;
     const from = days.findIndex((r) => r[0] >= start);
     const whole = days.length && days[0][0] <= start + 7 * 86400;
     return [label, whole ? corrOf(x, y, Math.max(from, P.basis === "returns" ? 1 : 0), days.length - 1) : null];

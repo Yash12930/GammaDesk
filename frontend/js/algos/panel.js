@@ -12,12 +12,14 @@ import { formulaBoxPart } from "./formula-box.js";
 import { rulesPart } from "./rules.js";
 import { livePart } from "./live.js";
 
+/** @param {boolean} isAlerts */
 export function makePanel(isAlerts) {
+  /** @type {PanelState} */
   const A = { list: [], seq: 0, sel: null, form: null, dirty: false, picker: null, busy: false };
   const P = isAlerts ? "at" : "al";
   const $ = (id) => document.getElementById(`${P}-${id}`);
   const MODE = isAlerts ? "watch" : "enter", noun = isAlerts ? "alert" : "algo", Noun = isAlerts ? "Alert" : "Algo", tab = isAlerts ? "Alerts" : "Algos";
-  const ui = { A, $, P, isAlerts, MODE, noun, Noun, tab };
+  const ui = /** @type {Ui} */ ({ A, $, P, isAlerts, MODE, noun, Noun, tab });
   Object.assign(ui, listPart(ui), formPart(ui), actionsPart(ui), detailPart(ui), legsPart(ui), instrumentPart(ui), formulaBoxPart(ui), rulesPart(ui), livePart(ui));
 
   async function init() {

@@ -1,5 +1,5 @@
 // Option chain with Greeks, OI bars, PCR and max pain.
-import { api, emit } from "./api.js";
+import { api, emit, query } from "./api.js";
 import { px, pct, cls, compact, fixed, el, expiryLabel, toast } from "./fmt.js";
 import { openTicket } from "./orders.js";
 import { getShown, showButton, signedPx } from "./show.js";
@@ -69,7 +69,7 @@ export function setChainActive(on) {
 
 // load a specific expiry's chain without touching the visible selection (used by the strategy builder)
 export async function fetchChain(underlying, expiry) {
-  const q = new URLSearchParams({ underlying, strikes: 40 });
+  const q = query({ underlying, strikes: 40 });
   if (expiry) q.set("expiry", expiry);
   return api(`/api/optionchain?${q}`);
 }
@@ -80,7 +80,7 @@ async function load(force) {
   const seq = ++state.seq;
   state.busy = true;
   try {
-    const q = new URLSearchParams({ underlying: state.underlying, strikes: state.strikes });
+    const q = query({ underlying: state.underlying, strikes: state.strikes });
     if (state.expiry) q.set("expiry", state.expiry);
     const d = await api(`/api/optionchain?${q}`);
     if (seq !== state.seq) return; // stale: the selection changed while this was loading

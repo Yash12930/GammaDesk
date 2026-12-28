@@ -3,15 +3,17 @@ import { api, Feed } from "../api.js";
 import { px, signed, cls, el } from "../fmt.js";
 import { toForm, signedQty, sideQty, pickRow, ACTIVE, LEG_STATUS, entryText } from "./text.js";
 
+/** @param {Ui} ui @returns {LivePart} */
 export function livePart(ui) {
   const { A, $, isAlerts } = ui;
 
   // What a held leg of an Enter algo does at Start / entry, from your positions right now (null until they load).
   // The leg is the position you want after entry: what you hold is adopted, the difference is ordered.
+  /** @param {FormLeg} l */
   function heldPlan(l) {
     if (!A.posQty) return null;
     const held = A.posQty.get(Number(l.token)) || 0;
-    const want = (l.side === "SELL" ? -1 : 1) * l.lots * (l.lot_size || 1);
+    const want = (l.side === "SELL" ? -1 : 1) * Number(l.lots) * (l.lot_size || 1);
     // every leg's order is sent at entry exactly as typed; what you already hold is adopted alongside
     if (!held) return { held, want, order: want, adopt: 0, after: want };
     return { held, want, order: want, adopt: held, after: held + want };
@@ -46,7 +48,6 @@ export function livePart(ui) {
         label = l.adjust ? `held ${signedQty(l.qty)} · ${sideQty(l.adjust)} at entry` : "held · waiting";
         why = l.adjust ? `${sideQty(l.adjust)} at entry → ${signedQty(l.qty + l.adjust)}` : "Held; no order";
       }
-      if (l.held && a.mode === "enter" && a.state === "waiting" && l.status === "pending") { label = "not held · waiting"; why = "Not held; ordered in full at entry"; }
       if (l.adjusting) { label = "ordering"; why = `${sideQty(l.adjust)} sent`; }
       if (l.adjusted && l.status === "open") { label = `open · now ${signedQty(l.qty)}`; why = `${signedQty(l.qty)} @ ${px(l.entry_price)}`; }
       s.textContent = label;
@@ -74,7 +75,7 @@ export function livePart(ui) {
       A.posDone = seq;
       A.posRows = new Map();
       for (const p of pos.filter((p) => p.qty && p.token)) A.posRows.set(Number(p.token), [...(A.posRows.get(Number(p.token)) || []), p]);
-      const picked = [...A.posRows].map(([t, rows]) => [t, pickRow(rows, A.form?.product || "NRML")]);
+      const picked = [...A.posRows].map(([t, rows]) => /** @type {[number, Position]} */ ([t, pickRow(rows, A.form?.product || "NRML")]));
       A.posAvg = new Map(picked.map(([t, p]) => [t, Number(p.avg_price)]));
       A.posQty = new Map(picked.map(([t, p]) => [t, Number(p.qty)]));
       A.posRow = new Map(picked);
@@ -99,7 +100,7 @@ export function livePart(ui) {
       const ltp = Feed.get(l.token)?.ltp;
       const fromPosition = l.held;
       const entry = fromPosition && A.posAvg ? A.posAvg.get(Number(l.token)) : undefined;
-      const qty = (l.side === "SELL" ? -1 : 1) * l.lots * (l.lot_size || 1);
+      const qty = (l.side === "SELL" ? -1 : 1) * Number(l.lots) * (l.lot_size || 1);
       const plan = l.held ? heldPlan(l) : null;
       const pnlQty = plan ? plan.adopt : qty;  // an Enter held leg: P&L of what you hold now, not of the target
       // a held leg: Kite's P&L column for the contract, moved on with the live price
@@ -146,6 +147,7 @@ export function livePart(ui) {
   }
 
   // Before the start: what will happen to this leg when you press Start.
+  /** @param {FormLeg} l */
   function draftStatus(l) {
     if (!l.held) return isAlerts ? ["from Start", "P&L counts from its price at Start", "muted"] : ["new", l.atm ? `${l.atm.op ? "The option at that LTP" : "ATM"} is worked out again at entry, then ordered` : "Ordered when the entry condition is met", "muted"];
     if (!A.posQty) return ["checking…", "Looking up your positions", "muted"];
@@ -157,6 +159,7 @@ export function livePart(ui) {
     return [`held ${signedQty(held)} · ${sideQty(p.order)} at entry`, `Holding ${signedQty(held)}. ${sideQty(p.order)} at entry → ${p.after ? signedQty(p.after) : "flat"}`, "warn"];
   }
 
+  /** @param {Algo} a */
   function paintLive(box, a) {
     const stat = (k, v, c = "", big = false) => el("div", {}, el("div", { class: "k" }, k), el("div", { class: `v ${big ? "big" : ""} ${c}` }, v));
     const listText = (rules, join) => !rules.length ? "none" : rules.length === 1 ? "1 rule" : `${join === "and" ? "ALL" : "ANY"} of ${rules.length}`;

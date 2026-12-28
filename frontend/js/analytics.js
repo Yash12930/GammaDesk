@@ -1,6 +1,6 @@
 // Analytics tab: OI by strike and its change, OI / PCR / max pain through the session, IV smile and term structure,
 // futures long / short buildup.
-import { api } from "./api.js";
+import { api, query } from "./api.js";
 import { px, el, expiryLabel, toast, fixed } from "./fmt.js";
 import { Chart, PALETTE, compactNum } from "./charts.js";
 import { getShown, showButton, signedPx } from "./show.js";
@@ -233,7 +233,7 @@ function addTrack(strike, kind) {
 }
 
 async function loadOi() {
-  const q = new URLSearchParams({ underlying: A.underlying, expiry: A.expiry, strikes: A.strikes, track: A.track.map((t) => t.token).join(",") });
+  const q = query({ underlying: A.underlying, expiry: A.expiry, strikes: A.strikes, track: A.track.map((t) => t.token).join(",") });
   const d = await api(`/api/analytics/oi?${q}`);
   if (d.underlying !== A.underlying || d.expiry !== A.expiry) return;
   A.oi = d;
@@ -340,7 +340,7 @@ function renderSmilePicker() {
 }
 
 async function loadVol() {
-  const q = new URLSearchParams({ underlying: A.underlying, strikes: A.strikes, smile: A.smile.map((s) => s.expiry).join(",") });
+  const q = query({ underlying: A.underlying, strikes: A.strikes, smile: A.smile.map((s) => s.expiry).join(",") });
   const d = await api(`/api/analytics/vol?${q}`);
   if (d.underlying !== A.underlying) return;
   A.vol = d;
@@ -394,7 +394,7 @@ function renderBuildup() {
     el("button", { class: A.filter === v ? "on" : "", onclick: () => { A.filter = v; renderBuildup(); } }, label)));
   const cols = [["name", "Symbol", "l"], ["ltp", "LTP"], ["change", "Chg"], ["change_pct", "Chg %"], ["oi", "OI"], ["oi_change", "OI chg"],
     ["oi_change_pct", "OI chg %"], ["buildup", "Buildup", "l"]].filter(([k]) => !(k in buShown) || buShown[k]);
-  const [key, dir] = A.sort;
+  const key = String(A.sort[0]), dir = Number(A.sort[1]);
   const rows = d.rows.filter((r) => !A.filter || r.buildup === A.filter).sort((a, b) => {
     const x = a[key], y = b[key];
     if (x == null) return 1;

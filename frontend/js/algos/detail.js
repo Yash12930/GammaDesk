@@ -3,6 +3,7 @@ import { Feed } from "../api.js";
 import { el } from "../fmt.js";
 import { resumable, ACTIVE, canSquare, forceOptions, typeLocked } from "./text.js";
 
+/** @param {Ui} ui @returns {DetailPart} */
 export function detailPart(ui) {
   const { A, $, P, isAlerts } = ui;
 
@@ -45,6 +46,7 @@ export function detailPart(ui) {
   }
 
   // an optional note; shut, it shows as one line
+  /** @param {Form} f */
   function secDesc(f) {
     const line = el("span", {}, f.description);
     return el("details", { class: "ad-desc", open: !!A.descOpen, ontoggle: (e) => { if (e.target.isConnected) A.descOpen = e.target.open; } },
@@ -52,6 +54,7 @@ export function detailPart(ui) {
       el("textarea", { maxlength: "2000", placeholder: "Optional", oninput: (e) => { f.description = e.target.value; line.textContent = f.description; ui.touch(); } }, f.description));
   }
 
+  /** @param {Form} f @param {Algo} a */
   function secMode(f, a) {
     const locked = typeLocked(a);
     return el("div", { class: "ad-sec" },

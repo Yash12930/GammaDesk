@@ -2,7 +2,9 @@
 import { showPanel } from "./layout.js";
 import { toTick } from "./fmt.js";
 
+/** @param {string} path @param {{method?: string, body?: any, headers?: object}} opts */
 export async function api(path, opts = {}) {
+  /** @type {any} */
   const init = { ...opts, headers: { "Content-Type": "application/json", ...(opts.headers || {}) } };
   if (init.body && typeof init.body !== "string") init.body = JSON.stringify(init.body);
   const r = await fetch(path, init);
@@ -14,6 +16,9 @@ export async function api(path, opts = {}) {
   }
   return data;
 }
+
+// an object as a query string
+export const query = (o) => new URLSearchParams(Object.entries(o).map(([k, v]) => [k, String(v)]));
 
 // Live feed: one websocket, token subscriptions, latest tick per token, listeners on every batch.
 class FeedClient {
@@ -89,6 +94,6 @@ export function ltpLimit(inst, side, late) {
 // tiny pub/sub for cross-module UI events
 const bus = new EventTarget();
 export const emit = (name, detail) => bus.dispatchEvent(new CustomEvent(name, { detail }));
-export const on = (name, fn) => bus.addEventListener(name, (e) => fn(e.detail));
+export const on = (name, fn) => bus.addEventListener(name, (e) => fn(/** @type {CustomEvent} */ (e).detail));
 // open an instrument's chart and switch to the Chart tab
 export const showChart = (inst) => { emit("chart", inst); showPanel("chart"); };

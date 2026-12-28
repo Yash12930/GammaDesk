@@ -87,10 +87,11 @@ class Panel:
         self.p.js("T.set(document.querySelectorAll('#%s-legs tbody tr')[%d].querySelector(%s),%s)" % (self.d, i, browser.json.dumps(sel), browser.json.dumps(v)))
 
     def name(self, i, text, *keys):
-        """Typed into a leg's instrument box, then keys."""
+        """Typed into a leg's instrument box, then keys (Enter: at once, before the list is there)."""
         self.p.focus(f"#{self.d}-legs .lg-name", i)
         self.p.type(text)
-        self.p.until("T.all('.lg-namebox .xp-results').length")
+        if keys != ("Enter",):
+            self.p.until("T.all('.lg-namebox .xp-results').length"), self.p.idle()
         self.p.key(*keys)
 
     # ---------------------------------------------------------------- rules
@@ -428,6 +429,7 @@ def fx(p, both):
             p.type(typed)
             p.until(self.hits, lambda h: h and h[0].startswith(first))
             p.key(key)
+            p.until(lambda: not self.hits() or not self.hits()[0].startswith(first))
 
         def clear(self): self.op("clear")
         def now(self): return a.when()
@@ -487,6 +489,20 @@ def test_the_list_of_functions_as_one_types(p, fx):
     assert not fx.hits() and fx.now() == "lt"
     p.type("p"), p.until(lambda: fx.hits()), p.key("ArrowLeft")
     assert not fx.hits()
+
+
+def test_enter_waits_for_the_list(p, fx):
+    """Pressed before the list of what is typed is there, it takes from that list, not from an earlier one."""
+    fx.chip("LTP"), p.type("NIFTY 26000 P"), p.until(fx.hits)
+    p.type("E"), p.key("Enter")
+    p.until(fx.now, "LTP(NFO:NIFTY26122926000PE)")
+    fx.clear(), p.type("LTP(relianc"), p.key("Enter")
+    p.until(fx.now, "LTP(RELIANCE)")
+    fx.clear(), fx.cat("Options"), fx.chip("OPT"), p.type("sens"), p.key("Enter")
+    p.until(fx.now, "OPT(SENSEX)")
+    fx.clear(), fx.cat("Market data"), fx.chip("LTP"), p.type("ZZZ"), p.key("Enter")  # nothing matches: as typed, on to what is next
+    p.until("document.activeElement.classList.contains('expr')")
+    assert fx.now() == "LTP(ZZZ)"
 
 
 def test_a_leg_in_a_formula(p, fx):
@@ -843,7 +859,7 @@ TICKET = """(()=>{const m=document.querySelector('.modal');if(!m)return null;con
 
 def ticket(p, q, side="BUY"):
     p.js("import('/js/orders.js').then(async o=>{const i=(await T.json('/api/search?options=true&q='+encodeURIComponent(%s))).find(x=>x.tradable);o.openTicket(i,%s)})", q, side)
-    return p.until(TICKET, lambda t: t and t["ltp"] and (t["price"] or t["type"] != "LIMIT"))
+    return p.until(TICKET, lambda t: t and t.get("ltp") and (t["price"] or t["type"] != "LIMIT"))
 
 
 @pytest.mark.parametrize("q,side", [("NIFTY 26000 CE", "SELL"), ("SENSEX 85600 PE", "BUY"), ("RELIANCE", "BUY"), ("NIFTY FUT", "SELL"), ("CRUDEOIL 5450 CE", "BUY")])

@@ -8,10 +8,12 @@ export const ORDER_TYPES = ["MARKET", "LIMIT", "SL", "SL-M"];
 export const needPrice = (t) => t === "LIMIT" || t === "SL", needTrig = (t) => t === "SL" || t === "SL-M";
 
 // a leg's entry order type as short text: MKT, LMT 120.50, SL 120.50 trg 118, SL-M trg 118
+/** @param {{ order_type?: string, price?: number, trigger_price?: number }} l */
 export const typeText = (l) => !l.order_type || l.order_type === "MARKET" ? "MKT" : l.order_type === "LIMIT" ? (Number(l.price) ? `LMT ${px(l.price)}` : "LMT at LTP")
   : l.order_type === "SL" ? `SL ${px(l.price)} trg ${px(l.trigger_price)}` : `SL-M trg ${px(l.trigger_price)}`;
 
 // a leg as the server wants it: as typed (checkForm refuses a bad box first; nothing is rounded)
+/** @param {FormLeg} l */
 export const legBody = (l) => ({ token: l.token, side: l.side, lots: Number(l.lots), held: !!l.held, order_type: l.order_type || "MARKET",
   price: l.atm ? 0 : Number(l.price) || 0, trigger_price: l.atm ? 0 : Number(l.trigger_price) || 0, atm: l.atm || null });
 
@@ -19,31 +21,39 @@ export const PRICE_OPS = [">=", "<="];
 
 // an ATM leg: { name, kind, steps, expiry ("" nearest) }; its contract follows the underlying until entry
 // an LTP leg: op and price too; the option whose LTP is closest to the price on that side of it, until entry
+/** @param {Atm} x */
 export const atmKey = (x) => `${x.name}|${x.kind}|${x.steps}|${x.expiry}|${x.op ? `${x.op}${x.price}` : ""}`;
+/** @param {Atm} x */
 export const atmText = (x) => x.op ? `${x.name} ${x.kind} LTP ${x.op} ${x.price}` : `${x.name} ATM${x.steps ? `${x.steps > 0 ? "+" : ""}${x.steps}` : ""} ${x.kind}`;
+/** @param {FormLeg} l */
 export const legText = (l) => (l.atm ? atmText(l.atm) : l.symbol);
 export const LEG_REF = /\bLEG\(\s*(\d+)\s*\)/gi;
 
 // Square off sets the entry / exit rules TRUE while an Enter algo checks them (as the server's force_options)
+/** @param {Algo} a */
 export const forceOptions = (a) => {
   if (!a || a.mode !== "enter" || !["waiting", "running"].includes(a.state)) return [];
   return [...(a.state === "waiting" && a.entry_rules?.length ? ["entry"] : []), ...(a.rules?.length ? ["exit"] : [])];
 };
 
 // ... otherwise it exits at market: entering, or holding open legs (or left some open when it finished)
+/** @param {Algo} a */
 export const canSquare = (a) => a && a.mode === "enter" && a.state !== "exiting" && (forceOptions(a).length > 0
   || a.state === "entering" || a.legs.some((l) => l.status === "open" || l.status === "left"));
 
 export const sentAny = (ref) => (Array.isArray(ref) ? ref.length > 0 : !!ref);
 
 // Start on a stopped algo with open legs that had entered resumes it (as the server's start): no entry orders
+/** @param {Algo} a */
 export const resumable = (a) => !!a && a.state === "stopped" && a.legs.some((l) => l.status === "open")
   && a.mode === "enter" && a.legs.some((l) => sentAny(l.entry_order) || sentAny(l.adjust_order));
 
 export const STATE_TEXT = { draft: "draft", waiting: "waiting", entering: "entering", running: "running", exiting: "exiting", stopped: "stopped", done: "done" };
+/** @param {Algo} a */
 export const legsEditable = (a) => !a || (["draft", "done", "stopped"].includes(a.state) && !a.legs.some((l) => l.status === "open"));
 
 // type and product: fixed while it runs or holds legs (its exits go by them)
+/** @param {Algo} a */
 export const typeLocked = (a) => !!a && (ACTIVE.includes(a.state) || a.legs.some((l) => ["open", "entering", "exiting"].includes(l.status)));
 
 // of a contract's position rows (one per product): the one in this product, else the largest (as the server adopts)
@@ -51,6 +61,7 @@ export const pickRow = (rows, product) => rows.find((p) => String(p.product || "
   || rows.reduce((m, p) => (Math.abs(p.qty) > Math.abs(m.qty) ? p : m));
 
 // how the algo enters, from its entry rules
+/** @param {Algo} a */
 export function entryText(a) {
   const ers = a.mode === "enter" ? a.entry_rules || [] : [];
   if (!ers.length) return "Enters at Start";
@@ -61,6 +72,7 @@ export function entryText(a) {
 export const sideQty = (q) => `${q > 0 ? "BUY" : "SELL"} ${int(Math.abs(q))}`;
 
 // a LIMIT / SL leg's price beside the last price, flagged when it is through the market (fills at market now)
+/** @param {(FormLeg | RuleOrder) & { atm?: any, leg?: number | null }} l @param {string} side */
 export const vsLtp = (l, side) => {
   const ltp = Feed.get(Number(l.token))?.ltp;
   if (!needPrice(l.order_type) || l.atm || l.leg != null) return "";
@@ -70,8 +82,10 @@ export const vsLtp = (l, side) => {
 };
 
 export const signedQty = (q) => `${q > 0 ? "+" : ""}${int(q)}`;
+/** @param {FormRule} r */
 export const ruleForm = (r) => ({ name: r.name, when: r.when, then: r.then, times: r.times, stop: r.stop, basket: r.basket || "", actions: r.actions.map((x) => ({ ...x })) });
 
+/** @param {Algo} a */
 export function toForm(a) {
   return {
     id: a.id, name: a.name, description: a.description || "", mode: a.mode, product: a.product,
@@ -83,12 +97,15 @@ export function toForm(a) {
   };
 }
 
+/** @param {Then} then @returns {FormRule} */
 export const newRule = (then) => ({ name: "", when: "", then, times: 1, stop: false, basket: "", actions: [] });
 
 // two rows for one contract (an ATM leg and a strike that meet are only told apart at entry)
+/** @param {Form} f @param {FormLeg} l */
 export const twice = (f, l) => !l.held && f.legs.find((x) => x !== l && !x.held && !x.atm === !l.atm && (l.atm ? atmKey(x.atm) === atmKey(l.atm) || (!x.atm.op && !l.atm.op && Number(x.token) === Number(l.token)) : Number(x.token) === Number(l.token)));
 
 // a rule order's boxes
+/** @param {RuleOrder} x */
 export function actionProblem(x) {
   if (!x.token) return "pick the instrument";
   if (x.side !== "CLOSE" && !isLotQty(x.qty, x.lot_size)) return `qty must be a positive multiple of the lot size (${x.lot_size || 1})`;
@@ -101,6 +118,7 @@ export function seg(options, value, onpick, disabled = false) {
 }
 
 export const KINDS = { CE: "CE", PE: "PE", FUT: "FUT", EQ: "Stock", IDX: "Index" };
+/** @param {FormLeg} l */
 export const contractText = (l) => (l.err ? "-" : `${l.symbol || "-"}${l.kind === "EQ" && l.exchange === "BSE" ? " · BSE" : ""}`);
 export const basketName = (id) => getBaskets().find((b) => b.id === id)?.name || "?";
 
@@ -124,6 +142,7 @@ export const UNITS = [["m", "minutes"], ["h", "hours"], ["D", "days"], ["W", "we
 export const intervalText = (n, u) => `${n} ${UNITS.find((x) => x[0] === u)[1].slice(0, Number(n) === 1 ? -1 : undefined)}`;
 export const TEXT_KINDS = ["inst", "underlying", "interval", "choice"];
 
+/** @param {RuleOrder} x */
 export const actionText = (x) => (x.side === "CLOSE" ? "close" : `${x.side} ${int(x.qty || 0)}`)
   + ` ${x.leg != null ? `leg ${x.leg + 1} (now ${x.symbol})` : x.symbol || "?"}`
   + (x.order_type && x.order_type !== "MARKET" ? ` ${typeText(x)}` : "");

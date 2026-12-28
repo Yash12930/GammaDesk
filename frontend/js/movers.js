@@ -1,6 +1,6 @@
 // Movers: instruments that moved X% or more within the last N minutes, or since the close N sessions ago.
-import { api, Feed, showChart } from "./api.js";
-import { px, el, toast, instLabel, cls } from "./fmt.js";
+import { api, Feed, query, showChart } from "./api.js";
+import { px, el, instLabel, cls } from "./fmt.js";
 import { openTicket } from "./orders.js";
 import { addToActive } from "./watchlist.js";
 import { getShown, showButton, sortButton, signedPx } from "./show.js";
@@ -29,7 +29,7 @@ const REFRESH_MS = 2000;
 const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20] };
 const FIELD = { min: "minutes", hours: "hours", days: "days" };  // "open" has no number
 const UNIT_NAME = { min: "Minutes", hours: "Hours", days: "Days" };
-let timer = null, busy = false, active = false, maxMinutes = 1440, maxDays = 30;
+let busy = false, active = false, maxMinutes = 1440, maxDays = 30;
 const unitMax = () => (S.unit === "days" ? maxDays : S.unit === "hours" ? maxMinutes / 60 : maxMinutes);
 const hm = (m) => (m >= 60 && m % 60 === 0 ? `${m / 60} h` : m > 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${m} min`);
 let cells = new Map();   // token -> {ltp, change, change_pct, day_change, day_change_pct, ref}
@@ -44,7 +44,7 @@ function sortRows(rows) {
   const of = o.of || ((r) => r[o.k]), dir = S.sort[1] < 0 ? -1 : 1;
   return rows.slice().sort((a, b) => {
     const x = of(a), y = of(b);
-    if (x == null || y == null) return (x == null) - (y == null);  // no figure: last, either way
+    if (x == null || y == null) return Number(x == null) - Number(y == null);  // no figure: last, either way
     return dir * (typeof x === "string" ? x.localeCompare(y, undefined, { numeric: true }) : x - y);
   });
 }
@@ -122,7 +122,7 @@ export async function initMovers() {
       paintCells(c, v);
     }
   });
-  timer = setInterval(() => { if (active && S.auto && !busy) refresh(); }, REFRESH_MS);
+  setInterval(() => { if (active && S.auto && !busy) refresh(); }, REFRESH_MS);
 }
 
 export function setMoversActive(on) {
@@ -142,7 +142,7 @@ async function refresh() {
   busy = true;
   try {
     const minutes = S.unit === "hours" ? Math.round(S.hours * 60) : S.minutes;
-    const q = new URLSearchParams({ universe: S.universe, minutes, pct: S.pct, direction: S.direction, ...(S.unit === "days" ? { days: S.days } : S.unit === "open" ? { since_open: true } : {}) });
+    const q = query({ universe: S.universe, minutes, pct: S.pct, direction: S.direction, ...(S.unit === "days" ? { days: S.days } : S.unit === "open" ? { since_open: true } : {}) });
     const d = await api(`/api/scanner?${q}`);
     if (!again) render(d);
   } catch (e) {

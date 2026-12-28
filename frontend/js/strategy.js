@@ -613,7 +613,7 @@ function draw(hoverX = null) {
   const area = new Path2D();
   a.xs.forEach((x, i) => (i ? area.lineTo(X(x), Y(a.yExp[i])) : area.moveTo(X(x), Y(a.yExp[i]))));
   area.lineTo(X(x1), zero); area.lineTo(X(x0), zero); area.closePath();
-  for (const [top, bottom, color] of [[PAD.t, zero, alpha(css("--up"), 0.14)], [zero, H - PAD.b, alpha(css("--down"), 0.14)]]) {
+  for (const [top, bottom, color] of /** @type {[number, number, string][]} */ ([[PAD.t, zero, alpha(css("--up"), 0.14)], [zero, H - PAD.b, alpha(css("--down"), 0.14)]])) {
     ctx.save();
     ctx.beginPath(); ctx.rect(PAD.l, top, W - PAD.l - PAD.r, bottom - top); ctx.clip();
     ctx.fillStyle = color; ctx.fill(area);
@@ -1068,6 +1068,7 @@ async function openCompare() {
       marks: res.length ? [{ x: res[0].a.S0, label: `Spot ${fixed(res[0].a.S0)}` }] : [],
     });
     const money0 = (v) => (v === Infinity ? "Unlimited" : v === -Infinity ? "Unlimited" : money(v));
+    /** @type {[string, (a: any, c: any) => string][]} */
     const lines = [
       ["Net credit / debit", (a) => `${a.premium >= 0 ? "Credit" : "Debit"} ${money(Math.abs(a.premium))}`],
       ["Max profit", (a) => money0(a.maxP)],

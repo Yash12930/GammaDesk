@@ -273,6 +273,7 @@ frontend/          plain HTML/CSS/ES modules, no build step
   js/watchlist.js  watchlists, F&O list, sidebar tabs, search
   js/algos.js      algos and alerts tabs; js/algos/ their parts: panel.js joins list, form, actions, detail,
                    legs, instrument, formula-box, rules and live
+  js/typing.js     lists of what matches as it is typed
   js/formula.js    where the functions and their inputs are in a formula being typed
   js/analytics.js  analytics tab (OI, volatility, futures buildup); js/charts.js its canvas charts
 ```
@@ -281,6 +282,18 @@ frontend/          plain HTML/CSS/ES modules, no build step
 - Analytics history (previous session's OI, OI through the session) comes from Kite's historical API at 2 calls a second, in the background, so a new expiry or the futures list takes a while to fill in the first time; progress shows top right.
 - Kite's live stream takes 3000 instruments. Past that, the rest are quoted by REST instead of streamed.
 - The option chain subscribes its strikes to the live stream and refreshes every 1.5 s from the server's tick cache, so it doesn't hammer the REST API.
+
+## Tests
+
+```powershell
+.\.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.\.venv\Scripts\python.exe -c "import nodejs_wheel as n; n.npm(['ci'])"
+.\.venv\Scripts\python.exe -m pytest -n auto
+```
+
+- They use mock prices, the paper broker, their own clock and `data-test/`; never `.env`, `data/`, Kite or the internet.
+- `tests/test_ui.py` opens the page in headless Chrome or Edge (`CHROME`: another path); skipped without one.
+- `tests/test_js.py` runs the page's own tests (`tests/js/`), checks its types (`jsconfig.json`, `frontend/types.d.ts`) and compares its sums and data with the server's. The type check is skipped without the second line above.
 
 ## Safety
 

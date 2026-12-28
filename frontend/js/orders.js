@@ -199,8 +199,9 @@ const withInst = (token, fn) => async (e) => {
   try { fn(await inst(token)); } catch (err) { toast(err.message, "err"); }
 };
 
-// The buttons shown on hover: B / S open the order ticket, Algo adds it as a leg of the algo being edited.
-export function rowButtons(token, { product, algo } = {}) {
+// The buttons shown on hover: B / S open the order ticket.
+/** @param {number} token @param {{product?: string}} opts */
+export function rowButtons(token, { product } = {}) {
   const opts = product ? { product } : {};
   return [
     el("button", { class: "act b", title: "Buy", onclick: withInst(token, (i) => openTicket(i, "BUY", opts)) }, "B"),

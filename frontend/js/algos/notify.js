@@ -19,7 +19,7 @@ export function notify(ev) {
   }
 }
 
-export const askNotify = () => { if ("Notification" in window && Notification.permission === "default") return Notification.requestPermission(); };
+export const askNotify = () => { if ("Notification" in window && Notification.permission === "default") return Notification.requestPermission(); return undefined; };
 
 // the Sound button, in both toolbars: one setting
 export function drawSound() {

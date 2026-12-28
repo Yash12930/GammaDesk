@@ -5,6 +5,7 @@ import { getShown, showButton, sortButton, signedPx } from "./show.js";
 import { openTicket, algoButton, basketButton, basketItem, chartButton } from "./orders.js";
 import { addToBasket } from "./baskets.js";
 import { addToAlgo } from "./algos.js";
+import { typing } from "./typing.js";
 
 let lists = [];
 let active = localStorage.getItem("wl-active") || "indices";
@@ -67,7 +68,7 @@ function sortRows() {
   if (s) {
     const of = SORTS.find((o) => o.k === s[0]).of;
     out = rows.map((r) => ({ r, v: r.inst ? of(r) : null })).sort((a, b) => {
-      if (a.v == null || b.v == null) return (a.v == null) - (b.v == null) || a.r.n - b.r.n;  // no value: last either way
+      if (a.v == null || b.v == null) return Number(a.v == null) - Number(b.v == null) || a.r.n - b.r.n;  // no value: last either way
       return (typeof a.v === "string" ? a.v.localeCompare(b.v, "en", { numeric: true }) : a.v - b.v) * s[1] || a.r.n - b.r.n;
     }).map((x) => x.r);
   }
@@ -341,9 +342,9 @@ function onTicks(batch) { for (const t of batch) paint(t); }
 function initSearch() {
   const input = document.getElementById("search");
   const box = document.getElementById("search-results");
-  let timer = null, results = [], sel = 0;
+  let results = [], sel = 0;
 
-  const close = () => { box.classList.add("hidden"); results = []; };
+  const close = () => { list.stop(); box.classList.add("hidden"); results = []; };
   const draw = () => {
     if (!results.length) { box.replaceChildren(el("div", { class: "empty" }, "No results")); box.classList.remove("hidden"); return; }
     box.replaceChildren(...results.map((i, idx) => el("div", {
@@ -361,20 +362,13 @@ function initSearch() {
     box.classList.remove("hidden");
   };
 
-  input.addEventListener("input", () => {
-    clearTimeout(timer);
-    const q = input.value.trim();
-    if (!q) { close(); return; }
-    timer = setTimeout(async () => {
-      try { results = await api(`/api/search?q=${encodeURIComponent(q)}&limit=25`); sel = 0; draw(); } catch (e) { toast(e.message, "err"); }
-    }, 150);
-  });
-  input.addEventListener("keydown", (e) => {
+  const list = typing(input, (q) => api(`/api/search?q=${encodeURIComponent(q)}&limit=25`), (hits) => { results = hits; sel = 0; draw(); }, () => close());
+  input.addEventListener("keydown", async (e) => {
+    if (e.key === "Escape") { close(); return; }
+    if (e.key === "Enter") { if (await list.ready() && results.length) addToActive(results[sel]); return; }
     if (!results.length) return;
     if (e.key === "ArrowDown") { sel = Math.min(sel + 1, results.length - 1); draw(); e.preventDefault(); }
     else if (e.key === "ArrowUp") { sel = Math.max(sel - 1, 0); draw(); e.preventDefault(); }
-    else if (e.key === "Enter") { addToActive(results[sel]); }
-    else if (e.key === "Escape") { close(); }
   });
-  input.addEventListener("blur", () => setTimeout(close, 150));
+  input.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== input) close(); }, 150));
 }

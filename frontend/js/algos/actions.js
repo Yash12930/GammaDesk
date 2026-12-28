@@ -6,6 +6,7 @@ import { getOrderMode } from "../orders.js";
 import { askNotify } from "./notify.js";
 import { basketName, actionText, vsLtp, resumable, signedQty, pickRow, atmText, typeText, toForm, forceOptions } from "./text.js";
 
+/** @param {Ui} ui @returns {ActionsPart} */
 export function actionsPart(ui) {
   const { A, isAlerts } = ui;
 
@@ -61,9 +62,12 @@ export function actionsPart(ui) {
     } else {
       // every leg's order exactly as typed (all are sent at entry, held or not); held legs: what you hold, read now
       const posOk = f.legs.some((l) => l.held) ? await ui.loadPositionAverages(true) : true;
+      /** @param {FormLeg} l */
       const heldProd = (l) => { const rs = A.posRows?.get(Number(l.token)); return rs?.length ? String(pickRow(rs, f.product).product || f.product).toUpperCase() : f.product; };
       // above the exchange freeze quantity an order goes out as several orders
+      /** @param {FormLeg} l */
       const sliced = (l, q) => (l.max_qty && q > l.max_qty ? `, as ${Math.ceil(q / l.max_qty)} orders of up to ${int(l.max_qty)}` : "");
+      /** @param {FormLeg} l */
       const legLine = (l) => {
         const q = Number(l.lots) * (l.lot_size || 1), what = l.atm ? `${atmText(l.atm)}${l.atm.expiry ? ` ${expiryLabel(l.atm.expiry)}` : ""} (now ${l.symbol})` : l.symbol;
         const base = `${l.side} ${int(q)} ${what} ${typeText(l)}`, ltp = vsLtp(l, l.side);
@@ -74,7 +78,7 @@ export function actionsPart(ui) {
         const after = held + (l.side === "SELL" ? -q : q);
         return `${base} ${heldProd(l)}${ltp} (you hold ${signedQty(held)} → ${after ? signedQty(after) : "flat"}${sliced(l, q)})`;
       };
-      const orders = [...f.legs].sort((x, y) => (x.side !== "BUY") - (y.side !== "BUY")).map(legLine);  // sent buys first
+      const orders = [...f.legs].sort((x, y) => Number(x.side !== "BUY") - Number(y.side !== "BUY")).map(legLine);  // sent buys first
       const rules = [...await ruleLines("Entry rule", f.entry_rules), ...await ruleLines("Exit rule", f.rules)];
       const lines = [
         `Entry: ${f.entry_rules.length ? `when ${joinText(f.entry_rules, f.entry_join, "entry")} TRUE` : "now, at Start"}`,
@@ -112,6 +116,7 @@ export function actionsPart(ui) {
 
   // one algo: set its entry or exit rules TRUE (asks which when both can be); with no rules being checked,
   // cancel its unfilled orders and exit its open legs at market
+  /** @param {Algo} a */
   async function squareOff(a) {
     a = A.list.find((x) => x.id === a.id) || a;  // as the server last sent it, not as the button was drawn
     const opts = forceOptions(a);

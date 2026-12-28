@@ -4,10 +4,12 @@ import { el, cls, signed } from "../fmt.js";
 import { getOrderMode } from "../orders.js";
 import { STATE_TEXT, ACTIVE, entryText, canSquare, forceOptions, toForm } from "./text.js";
 
+/** @param {Ui} ui @returns {ListPart} */
 export function listPart(ui) {
   const { A, $, isAlerts, noun } = ui;
 
   const mine = (list) => list.filter((a) => (a.mode === "watch") === isAlerts);
+  /** @param {Algo} a */
   const stateText = (a) => (a.sending ? "sending orders" : isAlerts && a.state === "running" ? "active" : STATE_TEXT[a.state] || a.state);
   const current = () => A.list.find((a) => a.id === A.sel);
 
@@ -47,6 +49,7 @@ export function listPart(ui) {
     if (A.form) ui.renderDetail(); else renderEmpty();
   }
 
+  /** @param {Algo} a */
   function upsert(a) {
     A.seq = a.seq;
     const i = A.list.findIndex((x) => x.id === a.id);

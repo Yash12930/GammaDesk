@@ -5,9 +5,11 @@ import { el, isWhole, isLotQty, int, toast, pxProblem, toTick, cls, signed } fro
 import { underlyings } from "./data.js";
 import { legsEditable, atmText, typeText, LEG_REF, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts } from "./text.js";
 
+/** @param {Ui} ui @returns {LegsPart} */
 export function legsPart(ui) {
   const { A, P, isAlerts } = ui;
 
+  /** @param {Form} f @param {Algo} a */
   function secLegs(f, a) {
     const editable = legsEditable(a);
     const typed = !isAlerts;  // an alert sends no orders: no order type
@@ -72,6 +74,7 @@ export function legsPart(ui) {
   }
 
   // take a leg out; rules that name legs by number keep naming the same ones
+  /** @param {Form} f */
   function removeLeg(f, i) {
     f.legs.splice(i, 1);
     for (const r of [...f.rules, ...f.entry_rules]) {
@@ -85,6 +88,7 @@ export function legsPart(ui) {
   }
 
   // a new row: the last leg's name and expiry (else the first underlying), at the first ATM strike not taken yet
+  /** @param {Form} f */
   async function addLeg(f) {
     const last = [...f.legs].reverse().find((l) => !l.held && l.name && ["CE", "PE"].includes(l.kind));
     let name = last?.name;
@@ -93,13 +97,15 @@ export function legsPart(ui) {
     const expiry = last ? (last.atm ? last.atm.expiry : last.expiry) : "";
     const taken = new Set(f.legs.filter((l) => l.atm).map((l) => atmKey(l.atm)));
     let atm = null;
-    for (let s = 0; !atm; s++) atm = [{ name, kind: "CE", steps: s, expiry }, { name, kind: "PE", steps: -s || 0, expiry }].find((x) => !taken.has(atmKey(x)));
+    for (let s = 0; !atm; s++) atm = /** @type {Atm[]} */ ([{ name, kind: "CE", steps: s, expiry }, { name, kind: "PE", steps: -s || 0, expiry }]).find((x) => !taken.has(atmKey(x)));
+    /** @type {FormLeg} */
     const l = { token: 0, symbol: "", side: "BUY", lots: 1, lot_size: 1, held: false, order_type: isAlerts ? "MARKET" : "LIMIT", price: 0, trigger_price: 0 };
     f.legs.push(l);
     await ui.setAtm(f, l, atm);
   }
 
   // a leg's entry order type, and its price / trigger when the type needs them
+  /** @param {FormLeg | RuleOrder & { atm?: null }} l */
   function typeCell(l) {
     l.order_type ||= "MARKET";
     const floats = l.atm || l.leg != null;  // an ATM leg's order: at the LTP when it goes out
@@ -117,14 +123,15 @@ export function legsPart(ui) {
   }
 
   // every leg as written (side, lots, order type), held or not, as orders in a basket
+  /** @param {Form} f */
   async function legsToBasket(f) {
-    const bad = f.legs.map((l, i) => [l, i, ui.legProblem(l, f.mode)]).filter(([, , p]) => p);
-    if (bad.length) { toast(`Not added: ${bad.map(([l, i, p]) => `Leg ${i + 1} ${l.symbol}: ${p}`).join("; ")}`, "err"); return; }
+    const bad = f.legs.map((l, i) => ({ l, i, p: ui.legProblem(l, f.mode) })).filter((x) => x.p);
+    if (bad.length) { toast(`Not added: ${bad.map(({ l, i, p }) => `Leg ${i + 1} ${l.symbol}: ${p}`).join("; ")}`, "err"); return; }
     // a basket holds contracts: an ATM leg goes in as the one it is on now, its LIMIT at the LTP
     const price = (l) => (l.atm && l.order_type === "LIMIT" ? toTick(Feed.get(Number(l.token))?.ltp || 0, l.tick_size, l.side) : Number(l.price) || 0);
     const none = f.legs.find((l) => l.atm && l.order_type === "LIMIT" && !price(l));
     if (none && f.mode === "enter") { toast(`Not added: no price for ${none.symbol} yet`, "err"); return; }
-    const items = f.legs.map((l) => ({ token: Number(l.token), side: l.side, qty: l.lots * (l.lot_size || 1), product: f.product,
+    const items = f.legs.map((l) => ({ token: Number(l.token), side: l.side, qty: Number(l.lots) * (l.lot_size || 1), product: f.product,
       order_type: f.mode === "enter" ? l.order_type || "MARKET" : "MARKET", price: price(l), trigger_price: Number(l.trigger_price) || 0 }));
     await addToBasket(items, `${items.length} leg(s)`);
   }
@@ -135,6 +142,7 @@ export function legsPart(ui) {
   }
 
   // a basket's orders as legs (side, quantity and order type; in the algo's product)
+  /** @param {Form} f */
   function basketPicker(f) {
     const bks = getBaskets();
     const add = async (b) => {
@@ -163,6 +171,7 @@ export function legsPart(ui) {
         el("button", { class: "btn small", disabled: !b.items.length, onclick: () => ui.guarded(() => add(b)) }, "Add"))) : [el("div", { class: "empty" }, "No baskets yet: make one in the Baskets tab.")])));
   }
 
+  /** @param {Form} f */
   function positionsPicker(f) {
     const list = el("div", { class: "pl" }, el("div", { class: "empty" }, "Loading positions…"));
     const box = el("div", { class: "picker" },

@@ -3,6 +3,7 @@
 import { api, Feed, ltpLimit } from "./api.js";
 import { px, int, el, toast, instLabel, isWhole, isLotQty, pxProblem, orderPxProblem } from "./fmt.js";
 import { getOrderMode } from "./orders.js";
+import { typing } from "./typing.js";
 
 const B = { list: [], sel: null, form: null, dirty: false, loaded: false, searchQ: "", busy: false };
 const TYPES = ["MARKET", "LIMIT", "SL", "SL-M"];
@@ -119,7 +120,7 @@ function chooseBasket(title) {
   return new Promise(async (resolve) => {
     if (!B.loaded) await loadBaskets();
     const last = localStorage.getItem("bk-last");
-    const list = [...B.list].sort((a, b) => (b.id === last) - (a.id === last));
+    const list = [...B.list].sort((a, b) => Number(b.id === last) - Number(a.id === last));
     const name = el("input", { class: "field", placeholder: "New basket name", value: `Basket ${B.list.length + 1}` });
     const done = (v) => { bg.remove(); resolve(v); };
     const create = () => done({ name: name.value.trim() || `Basket ${B.list.length + 1}` });
@@ -247,7 +248,7 @@ async function execute() {
   const snap = JSON.stringify(current()?.items || []);
   const mode = getOrderMode();
   const where = mode === "live" ? "REAL orders through Kite" : mode === "paper" ? "paper (simulated) orders" : "orders (live orders are locked, so they will be refused)";
-  const lines = [...f.items].sort((a, b) => (a.side !== "BUY") - (b.side !== "BUY")).map((it) => `  ${it.side} ${int(it.qty)} ${it.inst.symbol} · ${priceText(it)}${ltpText(it)} · ${it.product}`);
+  const lines = [...f.items].sort((a, b) => Number(a.side !== "BUY") - Number(b.side !== "BUY")).map((it) => `  ${it.side} ${int(it.qty)} ${it.inst.symbol} · ${priceText(it)}${ltpText(it)} · ${it.product}`);
   const m = await marginFor(f.items);
   paintMargin(m);
   if (!confirm(`Execute basket "${f.name}"?\n\n${lines.join("\n")}\n\n${marginText(m)}\n\n${TOGETHER}\n\nUsing ${where}.`)) return;
@@ -336,23 +337,14 @@ function paintLtp() {
 function searchBox(f) {
   const out = el("div", { class: "pl" });
   const q = el("input", { type: "text", class: "in", placeholder: "Add: NIFTY 26000 CE · SENSEX 5 JAN · RELIANCE", style: "flex:1", value: B.searchQ || "" });
-  let t = null;
-  const run = () => {
-    B.searchQ = q.value;
-    clearTimeout(t);
-    t = setTimeout(async () => {
-      if (!q.value.trim()) { out.replaceChildren(); return; }
-      try {
-        const res = (await api(`/api/search?q=${encodeURIComponent(q.value)}&limit=40&options=true`)).filter((i) => i.tradable);
-        out.replaceChildren(...(res.length ? res.map((i) => el("div", { class: "pr", style: "grid-template-columns:1fr auto auto" },
-          el("span", {}, instLabel(i)),
-          el("button", { class: "act b", title: "Add as BUY", onclick: () => add(i, "BUY") }, "B"),
-          el("button", { class: "act s", title: "Add as SELL", onclick: () => add(i, "SELL") }, "S"))) : [el("div", { class: "empty" }, "No match")]));
-      } catch (e) { out.replaceChildren(el("div", { class: "empty" }, e.message)); }
-    }, 150);
-  };
-  q.addEventListener("input", run);
-  if (q.value) run();
+  const show = (res) => out.replaceChildren(...(res.length ? res.map((i) => el("div", { class: "pr", style: "grid-template-columns:1fr auto auto" },
+    el("span", {}, instLabel(i)),
+    el("button", { class: "act b", title: "Add as BUY", onclick: () => add(i, "BUY") }, "B"),
+    el("button", { class: "act s", title: "Add as SELL", onclick: () => add(i, "SELL") }, "S"))) : [el("div", { class: "empty" }, "No match")]));
+  const list = typing(q, async (text) => (await api(`/api/search?q=${encodeURIComponent(text)}&limit=40&options=true`)).filter((i) => i.tradable), show,
+    () => out.replaceChildren(), (e) => out.replaceChildren(el("div", { class: "empty" }, e.message)));
+  q.addEventListener("input", () => { B.searchQ = q.value; });
+  if (q.value) list.run();
   function add(i, side) {
     const it = { token: i.token, inst: i, side, qty: i.lot_size || 1, product: ["NSE", "BSE"].includes(i.exchange) ? "CNC" : "NRML",
       order_type: "LIMIT", price: 0, trigger_price: 0 };

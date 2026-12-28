@@ -1,13 +1,16 @@
 // A leg's instrument, chosen in its row: name, CE / PE, ATM / LTP or a strike, steps, expiry.
-import { Feed, api } from "../api.js";
+import { Feed, api, query } from "../api.js";
 import { toast, instLabel, el, expiryLabel } from "../fmt.js";
+import { typing } from "../typing.js";
 import { contracts, underlyings } from "./data.js";
 import { atmKey, needTrig, contractText, ACTIVE, KINDS, PRICE_OPS } from "./text.js";
 
+/** @param {Ui} ui @returns {InstrumentPart} */
 export function instrumentPart(ui) {
   const { A, $, isAlerts } = ui;
 
   // where a leg is as saved on the server, if it is still that leg
+  /** @param {FormLeg} l @param {Algo} a */
   function serverLeg(l, a) {
     const s = a && A.form?.id === a.id && l.srv != null ? a.legs[l.srv] : null;
     if (!s || !!s.held !== !!l.held || !s.atm !== !l.atm) return null;
@@ -15,6 +18,7 @@ export function instrumentPart(ui) {
   }
 
   // the leg (and the rule orders on it) is on this contract now
+  /** @param {Form} f @param {FormLeg} l @param {Inst & { max_qty?: number, atm_strike?: number } | AlgoLeg} i */
   function putContract(f, l, i) {
     Object.assign(l, { token: i.token, symbol: i.symbol, name: i.name, kind: i.kind, exchange: i.exchange, expiry: i.expiry, strike: i.strike,
       lot_size: i.lot_size || 1, multiplier: i.multiplier || 1, tick_size: i.tick_size || null, max_qty: i.max_qty || null, atm_strike: i.atm_strike ?? null });
@@ -24,6 +28,7 @@ export function instrumentPart(ui) {
     Feed.subscribe([Number(l.token)]);
   }
 
+  /** @param {Form} f @param {FormLeg} l @param {Inst} i */
   function setExact(f, l, i) {
     if (f.legs.some((x) => x !== l && !x.held && !x.atm && Number(x.token) === i.token)) { toast(`${instLabel(i)} is already a leg`, "err"); ui.renderDetail(); return; }
     l.atm = null; l.err = ""; delete l.srv;
@@ -36,6 +41,7 @@ export function instrumentPart(ui) {
   }
 
   // ATM: the server says which contract that is now (and works it out again at entry)
+  /** @param {Form} f @param {FormLeg} l @param {Atm} atm */
   function setAtm(f, l, atm) {
     const was = l.token, n = f.legs.indexOf(l);
     if (!l.atm && was) for (const r of f.rules) for (const x of r.actions) if (x.leg == null && Number(x.token) === Number(was)) x.leg = n;
@@ -48,8 +54,9 @@ export function instrumentPart(ui) {
     return refreshAtm(f, l, true);
   }
 
+  /** @param {Form} f @param {FormLeg} l */
   async function refreshAtm(f, l, redraw = false) {
-    const key = atmKey(l.atm), q = new URLSearchParams(l.atm);
+    const key = atmKey(l.atm), q = query(l.atm);
     let i = null, err = "";
     try { i = await api(`/api/atm?${q}`); } catch (e) { err = e.message; }
     if (!l.atm || atmKey(l.atm) !== key || A.form !== f || !f.legs.includes(l)) return;
@@ -60,12 +67,14 @@ export function instrumentPart(ui) {
     else { paintContract(f, l); ui.paintDraftLegs(); }
   }
 
+  /** @param {Form} f @param {FormLeg} l */
   function paintContract(f, l) {
     const s = $("legs")?.querySelector(`tr[data-i="${f.legs.indexOf(l)}"] .lg-sym`);
     if (s) s.textContent = contractText(l);
   }
 
   // ATM legs follow the underlying: the server sends a saved one's contract; an edited one is asked for
+  /** @param {Algo} a */
   function followAtm(a) {
     const f = A.form;
     if (!f?.legs.some((l) => l.atm)) return;
@@ -81,6 +90,7 @@ export function instrumentPart(ui) {
   }
 
   // instrument · CE / PE / FUT / Stock · ATM or a strike · steps; below: the expiry, and the contract it comes to
+  /** @param {Form} f @param {FormLeg} l */
   function whatCell(f, l) {
     const box = el("div", { class: "lg-pick" }, nameIn(f, l)), more = el("div", { class: "lg-pick lg-more" });
     const opt = l.kind === "CE" || l.kind === "PE";
@@ -153,44 +163,43 @@ export function instrumentPart(ui) {
   }
 
   // the instrument box: type a name, or a whole contract (NIFTY 26000 CE, 5 JAN, a trading symbol), and pick it
+  /** @param {Form} f @param {FormLeg} l */
   function nameIn(f, l) {
     const shown = l.name || l.symbol || "";
     const input = el("input", { type: "text", class: "lg-name", value: shown, placeholder: "Instrument", title: "Name, or a whole contract: name, strike, CE / PE, expiry", spellcheck: "false" });
     const list = el("div", { class: "xp-results hidden" });
-    let t = null, hits = [], at = 0, seq = 0;
-    const close = () => { clearTimeout(t); seq++; list.classList.add("hidden"); };
+    let hits = [], at = 0;
+    const close = () => { search.stop(); hits = []; list.classList.add("hidden"); };
     const take = (h) => {
       close();
       if (h.inst) setExact(f, l, h.inst);
       else setAtm(f, l, { steps: 0, ...l.atm, name: h.name, kind: l.kind === "PE" ? "PE" : "CE", expiry: "" });
     };
     const mark = () => [...list.children].forEach((n, k) => { n.classList.toggle("on", k === at); if (k === at) n.scrollIntoView({ block: "nearest" }); });
-    const run = async () => {
-      const q = input.value.trim().toUpperCase(), me = ++seq;
-      if (!q) { close(); return; }
-      let names = [], res = [];
-      try { [names, res] = await Promise.all([underlyings(), api(`/api/search?q=${encodeURIComponent(q)}&limit=60&options=true`)]); } catch (e) { toast(e.message, "err"); return; }
-      if (me !== seq) return;
+    const ask = async (text) => {
+      const q = text.toUpperCase(), [names, res] = await Promise.all([underlyings(), api(`/api/search?q=${encodeURIComponent(q)}&limit=60&options=true`)]);
       const one = !/\s/.test(q);
-      const opts = one ? names.filter((n) => n.includes(q)).sort((x, y) => (x !== q) - (y !== q) || !x.startsWith(q) - !y.startsWith(q)) : [];
+      const opts = one ? names.filter((n) => n.includes(q)).sort((x, y) => Number(y === q) - Number(x === q) || Number(y.startsWith(q)) - Number(x.startsWith(q))) : [];
       // a bare name: its options are picked in the row, so only what isn't an option is listed beside it
-      hits = [...opts.map((name) => ({ name, text: name, note: "options" })),
+      return [...opts.map((name) => ({ name, text: name, note: "options" })),
         ...res.filter((i) => (isAlerts || i.tradable) && !(one && opts.includes(i.name) && (i.kind === "CE" || i.kind === "PE")))
           .map((i) => ({ inst: i, text: instLabel(i), note: `${KINDS[i.kind]} · ${i.exchange}` }))].slice(0, 60);
-      at = 0;
+    };
+    const show = (found) => {
+      hits = found; at = 0;
       list.replaceChildren(...(hits.length ? hits.map((h) => el("div", { class: "xp-hit", onmousedown: (e) => { e.preventDefault(); take(h); } },
         el("span", {}, h.text), el("span", { class: "muted" }, h.note))) : [el("div", { class: "muted", style: "padding:6px 10px" }, "No match")]));
       mark();
       list.classList.remove("hidden");
     };
+    const search = typing(input, ask, show, close);
     input.addEventListener("focus", () => input.select());
-    input.addEventListener("input", () => { clearTimeout(t); t = setTimeout(run, 150); });
     input.addEventListener("blur", () => { close(); input.value = shown; });
-    input.addEventListener("keydown", (e) => {
+    input.addEventListener("keydown", async (e) => {
       if (e.key === "Escape") { input.blur(); return; }
+      if (e.key === "Enter") { e.preventDefault(); if (await search.ready() && hits.length) take(hits[at]); return; }
       if (list.classList.contains("hidden") || !hits.length) return;
       if (e.key === "ArrowDown" || e.key === "ArrowUp") { e.preventDefault(); at = (at + (e.key === "ArrowDown" ? 1 : hits.length - 1)) % hits.length; mark(); }
-      else if (e.key === "Enter") { e.preventDefault(); take(hits[at]); }
     });
     return el("div", { class: "lg-namebox" }, input, list);
   }

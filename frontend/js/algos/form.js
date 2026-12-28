@@ -4,6 +4,7 @@ import { toast, instLabel, int, isWhole, orderPxProblem } from "../fmt.js";
 import { showPanel } from "../layout.js";
 import { newRule, legsEditable, twice, legText, actionProblem, ACTIVE, legBody, toForm } from "./text.js";
 
+/** @param {Ui} ui @returns {FormPart} */
 export function formPart(ui) {
   const { A, $, isAlerts, MODE, noun, tab } = ui;
 
@@ -19,6 +20,7 @@ export function formPart(ui) {
   }
 
   // Add an instrument as a leg of the algo being edited, or of a new one if the selected one can't take legs now. leg: { side, qty (units; signed for a held position), held, avg_price }
+  /** @param {Inst} inst */
   function add(inst, leg = {}) {
     showPanel(isAlerts ? "alerts" : "algos");
     if (A.busy) { toast(`${tab}: wait for the current action to finish`, "err"); return; }
@@ -44,6 +46,7 @@ export function formPart(ui) {
   }
 
   // a new leg of the form f: its entry order is a LIMIT at the LTP (an alert sends nothing)
+  /** @param {Form} f @param {Inst} inst @param {FormLeg} l */
   function pushLeg(f, inst, l) {
     if (!isAlerts) {
       l.order_type = "LIMIT";
@@ -52,6 +55,7 @@ export function formPart(ui) {
     f.legs.push(l);
   }
 
+  /** @param {Form} f @param {FormLeg} l @param {Inst} inst */
   function atLtp(f, l, inst) {
     l.price = ltpLimit(inst, l.side, (p) => {
       if (!p || Number(l.price) || l.atm || Number(l.token) !== inst.token || A.form !== f || !f.legs.includes(l)) return;
@@ -62,6 +66,7 @@ export function formPart(ui) {
   const touch = () => { A.dirty = true; const b = $("save"); if (b) b.disabled = false; ui.paintDraftLegs(); };
 
   // a leg's boxes: lots a whole number, qty a lot multiple, the entry order's price / trigger on the tick (enter only)
+  /** @param {FormLeg} l */
   function legProblem(l, mode) {
     if (isAlerts && l.held) return "";  // follows whatever is held
     if (l.qtyBad != null) return `qty must be a positive multiple of the lot size (${l.lot_size || 1})`;
@@ -72,6 +77,7 @@ export function formPart(ui) {
   }
 
   // every bad box of the form, naming its leg / rule
+  /** @param {Form} f */
   function formProblems(f) {
     const out = [];
     f.legs.forEach((l, i) => {
