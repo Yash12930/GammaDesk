@@ -106,7 +106,10 @@ class DailyCloses:
             self.closes = {k: v for k, v in self.closes.items() if v.get("at", 0) >= cut}
             body = json.dumps({str(k): v for k, v in self.closes.items()})
             self._unsaved = 0
-        self.path.write_text(body)
+        try:
+            self.path.write_text(body)
+        except OSError as e:  # the closes are still in memory; saved with the next ones
+            log.warning("could not save %s: %s", self.path, e)
 
     def _run(self) -> None:
         while True:
@@ -550,6 +553,8 @@ class Scanner:
     def scan(self, universe: str, minutes: float, pct: float, direction: str = "up", days: int = 0,
              since_open: bool = False, limit: int = 200) -> dict:
         """Moved pct% in the last `minutes`, since today's open, or (days > 0) since the close `days` sessions ago."""
+        if not (math.isfinite(pct) and math.isfinite(minutes)):
+            raise ValueError("minutes and % must be numbers")
         pct = max(float(pct), 0.0)
         if direction not in ("up", "down", "both"):
             raise ValueError("direction must be up, down or both")
