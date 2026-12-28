@@ -1238,8 +1238,7 @@ def algos_update(algo_id: str, body: dict, request: Request):
 
 @app.delete("/api/algos/{algo_id}")
 def algos_delete(algo_id: str, request: Request):
-    _algo_call(_desk(request).algos.delete, algo_id)
-    return {"ok": True}
+    return {"ok": True, "seq": _algo_call(_desk(request).algos.delete, algo_id)}
 
 
 @app.post("/api/algos/{algo_id}/start")

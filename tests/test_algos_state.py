@@ -208,3 +208,11 @@ def test_stopping_gives_up_at_the_deadline(w, c):
         with w.engine.lock:
             w.engine.get(i)["state"] = "stopped"
         assert real_wait(w.engine._loop_over.is_set)
+
+
+def test_a_later_view_has_a_higher_number(w, c):
+    """Also after a restart: the page drops a view older than the one it has."""
+    i = w.make([w.leg(c.h)])
+    a, b = w.engine.list()[0]["seq"], w.engine.view(w.engine.get(i))["seq"]
+    w.clock.go(1)
+    assert a < b < w.restart().list()[0]["seq"] < 2 ** 53

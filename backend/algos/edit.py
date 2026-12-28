@@ -217,7 +217,8 @@ class Edit:
             self._log(old, "Settings updated")
             return self.view(old)
 
-    def delete(self, algo_id: str) -> None:
+    def delete(self, algo_id: str) -> int:
+        """Its number, as a view's: lists pushed before it still have the algo."""
         with self.lock:
             a = self.get(algo_id)
             if a.get("_busy"):
@@ -227,6 +228,7 @@ class Edit:
             self._halt(a)
             self.algos.remove(a)
             self._save()
+            return next(self._seq)
 
     def test(self, algo_id: Optional[str], expr: str, mode: Optional[str] = None, legs: Optional[list] = None) -> dict:
         """The Test button: a formula's value now. In an algo's rule, ALGOPNL() / ALGOPEAK() are the algo's own

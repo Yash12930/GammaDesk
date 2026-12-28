@@ -1,6 +1,7 @@
 """The engine: one step of every active algo a second, and what the page sees of them."""
 from __future__ import annotations
 
+import itertools
 import threading
 import time
 from typing import Callable
@@ -46,6 +47,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
         self.closing = False   # the server is stopping: nothing new is started (see close)
         self._loop_over = threading.Event()
         self._loop_over.set()
+        self._seq = itertools.count(int(time.time() * 1000) * 1000)  # past what an engine before a restart gave out
         self._no_save = False  # a corrupt file couldn't be set aside: never write over it
         self._load()
 
@@ -72,7 +74,8 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
             go_on = self._steps[a["id"]] = threading.Event()
             threading.Thread(target=self._step_one, args=(a, go_on), daemon=True, name=f"algo-{a['id']}").start()
             go_on.wait()
-        self.hub.event({"type": "algos", "desk": self.desk, "algos": self.list()})
+        with self.lock:
+            self.hub.event({"type": "algos", "desk": self.desk, "algos": self.list(), "seq": next(self._seq)})
         if work and _now() - self._dirty_at > 5:
             self._dirty_at = _now()
             self._save()
@@ -236,7 +239,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                          "expiry": inst.expiry.isoformat() if inst and inst.expiry else None,
                          "max_qty": max_order_qty(inst) if inst else None,  # above it: sent in slices
                          "tick_size": (getattr(inst, "tick_size", 0) or 0.05) if inst else None})  # the page checks prices by it
-        v["legs"] = legs
+        v["legs"], v["seq"] = legs, next(self._seq)  # the page drops a pushed list older than an answer it has had since
         if a["state"] in ("running", "stopped", "exiting") or (a["state"] == "waiting" and any(l["status"] == "open" for l in a["legs"])):
             v["pnl"] = self._pnl(a)
         return v

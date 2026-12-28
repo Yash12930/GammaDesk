@@ -32,6 +32,7 @@ for _name in re.findall(r'(?:_env|_flag|getenv)\(\s*"([A-Z0-9_]+)"', (ROOT / "ba
     os.environ.pop(_name, None)
 SAFE = {"DATA_DIR": str(DATA.relative_to(ROOT)), "PORT": "8765", "PAPER_PORT": "0", "DATA_PROVIDER": "mock", "BROKER": "paper",
         "ALLOW_LIVE_ORDERS": "false"}
+CLEAN_ENV = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA")}  # for servers in processes of their own
 os.environ.update(SAFE)
 shutil.rmtree(DATA, ignore_errors=True)
 
@@ -125,7 +126,9 @@ class World:
             e._halt(a)
             a["state"] = "stopped"
         assert real_wait(lambda: not e._steps), "a step of the last test is still running"
-        shutil.rmtree(DATA, ignore_errors=True)
+        while DATA.exists():  # a file still open somewhere (a virus scanner's look) keeps it a moment
+            shutil.rmtree(DATA, ignore_errors=True)
+            _sleep(0.01 if DATA.exists() else 0)
         DATA.mkdir(parents=True)
         e.algos.clear(), e._orders.clear(), e._misses.clear(), e._gone.clear(), e._chain_at.clear()
         e._orders_at = e._dirty_at = 0.0
@@ -311,7 +314,8 @@ class World:
         assert real_wait(lambda: not self.engine._steps, seconds), "the engine's step did not end"
 
     def view(self, i: str) -> dict:
-        return self.engine.view(self.engine.get(i))
+        """As the page gets it, less its number (every view has a new one)."""
+        return {k: v for k, v in self.engine.view(self.engine.get(i)).items() if k != "seq"}
 
     def state(self, i: str) -> str:
         return self.engine.get(i)["state"]
