@@ -1,13 +1,13 @@
 """Paper broker: simulated order book and positions, filled against the live feed."""
 from __future__ import annotations
 
-import json
 import threading
 import time
 import uuid
 from datetime import datetime
 
 from .config import DATA_DIR
+from .files import read_json, write_json
 from .greeks import IST
 from .hub import TickHub
 from .models import Instrument, max_order_qty
@@ -36,15 +36,11 @@ class PaperBroker:
 
     # -- persistence ------------------------------------------------------
     def _load(self) -> None:
-        if STATE_FILE.exists():
-            try:
-                d = json.loads(STATE_FILE.read_text())
-                self._orders, self._fills = d.get("orders", []), d.get("fills", [])
-            except Exception:
-                pass
+        d = read_json(STATE_FILE, dict) or {}
+        self._orders, self._fills = d.get("orders", []), d.get("fills", [])
 
     def _save(self) -> None:
-        STATE_FILE.write_text(json.dumps({"orders": self._orders, "fills": self._fills}, indent=1))
+        write_json(STATE_FILE, {"orders": self._orders, "fills": self._fills})
 
     def reset(self) -> None:
         with self._lock:

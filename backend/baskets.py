@@ -2,12 +2,12 @@
 provider switch; shared by the live and paper desks (executing one places orders on the desk it is run from)."""
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 from typing import Optional
 
 from .config import DATA_DIR
+from .files import read_json, write_json
 from .models import price_error
 
 FILE = DATA_DIR / "baskets.json"
@@ -24,16 +24,11 @@ class BasketError(Exception):
 
 
 def _read() -> list[dict]:
-    if FILE.exists():
-        try:
-            return json.loads(FILE.read_text())
-        except Exception:
-            pass
-    return []
+    return read_json(FILE, list) or []
 
 
 def _write(baskets: list[dict]) -> None:
-    FILE.write_text(json.dumps(baskets, indent=1))
+    write_json(FILE, baskets)
 
 
 def all_baskets() -> list[dict]:

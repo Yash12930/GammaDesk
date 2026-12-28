@@ -1,0 +1,7 @@
+# Only for running the tests and checks (see README, Tests); the app itself needs requirements.txt
+-r requirements.txt
+pytest>=9,<10
+pytest-xdist>=3.6,<4
+time-machine>=3,<4
+httpx>=0.28,<1
+nodejs-wheel-binaries>=24,<25

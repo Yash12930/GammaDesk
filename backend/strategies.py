@@ -2,13 +2,14 @@
 switch. Shared by the live and paper desks."""
 from __future__ import annotations
 
-import json
+import math
 import threading
 import time
 import uuid
 from datetime import date
 
 from .config import DATA_DIR
+from .files import read_json, write_json
 
 FILE = DATA_DIR / "strategies.json"
 KINDS = ("CE", "PE", "FUT")
@@ -23,16 +24,11 @@ class StrategyError(Exception):
 
 
 def _read() -> list[dict]:
-    if FILE.exists():
-        try:
-            return json.loads(FILE.read_text())
-        except Exception:
-            pass
-    return []
+    return read_json(FILE, list) or []
 
 
 def _write(items: list[dict]) -> None:
-    FILE.write_text(json.dumps(items, indent=1))
+    write_json(FILE, items)
 
 
 def clean_leg(leg: dict) -> dict:
@@ -50,7 +46,7 @@ def clean_leg(leg: dict) -> dict:
     if kind != "FUT" and not isinstance(strike, (int, float)):
         raise StrategyError("an option leg needs a strike")
     lots = leg.get("lots")
-    if not isinstance(lots, (int, float)) or lots != int(lots) or lots < 1:
+    if not isinstance(lots, (int, float)) or not math.isfinite(lots) or lots != int(lots) or lots < 1:
         raise StrategyError("lots must be a whole number, 1 or more")
     out = {"on": bool(leg.get("on", True)), "side": side, "kind": kind, "expiry": expiry,
            "strike": float(strike) if kind != "FUT" else None, "lots": int(lots), "entry": _num(leg.get("entry"), "entry")}

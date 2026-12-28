@@ -1,11 +1,11 @@
 """Watchlists persisted as canonical instrument keys, so they survive switching data providers."""
 from __future__ import annotations
 
-import json
 import threading
 import uuid
 
 from .config import DATA_DIR
+from .files import read_json, write_json
 
 FILE = DATA_DIR / "watchlists.json"
 
@@ -19,16 +19,14 @@ _lock = threading.Lock()
 
 
 def _read() -> list[dict]:
-    if FILE.exists():
-        try:
-            return json.loads(FILE.read_text())
-        except Exception:
-            pass
+    saved = read_json(FILE, list)
+    if saved is not None:
+        return saved
     return [dict(w, keys=list(w["keys"])) for w in DEFAULT]
 
 
 def _write(lists: list[dict]) -> None:
-    FILE.write_text(json.dumps(lists, indent=1))
+    write_json(FILE, lists)
 
 
 def all_lists() -> list[dict]:
