@@ -137,7 +137,7 @@ def test_a_crossing_of_one_contract_to_another_is_not_one(w, m):
 
 
 def test_a_limit_is_on_the_tick_and_never_worse(w, m):
-    from backend.algos import _to_tick
+    from backend.algos.atm import _to_tick
     assert _to_tick(100.07, 0.05, "BUY") == 100.05 and _to_tick(100.07, 0.05, "SELL") == 100.1 and _to_tick(100.05, 0.05, "SELL") == _to_tick(100.05, 0.05, "BUY") == 100.05
 
 

@@ -253,3 +253,134 @@ def test_the_loop_saves_now_and_then(w, c):
     before = saved()
     w.price(c.h1, w.ltp(c.h1) + 20), w.step(4)
     assert saved() == pytest.approx(before + 20 * LOT)
+
+
+# ------------------------------------------------------------------ positions changed by hand
+def test_a_short_bought_back_by_hand_is_not_bought_again(w, c):
+    i = w.algo([w.leg(c.s1, "SELL")], [w.NEVER])
+    w.step(3)
+    w.hold(c.s1, LOT)
+    w.sent.clear()
+    w.engine.exit_now(i), w.step(3)
+    assert not w.sent and not w.held() and w.state(i) == "done" and "already flat" in w.log(i)
+
+
+@pytest.mark.parametrize("side,by_hand", [("BUY", -2 * LOT), ("SELL", 2 * LOT)])
+def test_a_position_reversed_by_hand_is_not_added_to(w, c, side, by_hand):
+    i = w.algo([w.leg(c.h1, side)], [w.NEVER])
+    w.step(3)
+    w.hold(c.h1, by_hand)
+    w.sent.clear()
+    w.engine.exit_now(i), w.step(3)
+    assert not w.sent and w.held() == {c.h1.symbol: by_hand // 2} and w.state(i) == "done"
+
+
+def test_positions_that_could_not_be_read_at_exit(w, c, monkeypatch):
+    i = w.algo([w.leg(c.h1)], [w.NEVER])
+    w.step(3)
+    read = w.broker.positions
+
+    def no():
+        raise ProviderError("Kite is down")
+    monkeypatch.setattr(w.broker, "positions", no)
+    w.engine._square_off(w.engine.get(i), "test"), w.step(4)
+    assert w.state(i) == "exiting" and w.held.__self__ is w and w.sides() == [("BUY", c.h1.symbol)]
+    monkeypatch.setattr(w.broker, "positions", read)
+    w.step(3)
+    log = w.log(i)
+    assert not w.held() and w.state(i) == "done" and log.count("Could not read positions") == 1 and log.count("Positions read again") == 1
+
+
+def test_the_log_of_an_exit_with_nothing_wrong(w, c):
+    i = w.algo([w.leg(c.h1)], [w.NEVER])
+    w.step(3)
+    w.engine.exit_now(i), w.step(3)
+    assert "Positions read again" not in w.log(i) and w.state(i) == "done"
+
+
+# ------------------------------------------------------------------ orders missing from the broker's order book
+def lose(w, oid):
+    w.broker._orders.remove(w.row(oid))
+
+
+def test_an_entry_order_that_disappears(w, c):
+    i = w.algo([w.leg(c.h1, order_type="LIMIT", price=0.05)], [w.NEVER])
+    w.step(2)
+    oid, = w.engine.get(i)["legs"][0]["entry_order"]
+    lose(w, oid), w.step(3)
+    assert w.legs(i) == ["entering"]  # a read or two without it proves nothing
+    w.step(5)
+    assert w.legs(i) == ["error"] and "not found at broker" in w.log(i)
+
+
+def test_an_order_on_a_held_position_that_disappears(w, c):
+    w.hold(c.h1, LOT)
+    i = w.algo([w.leg(c.h1, "SELL", held=True, order_type="LIMIT", price=9999)], [w.NEVER])
+    w.step(2)
+    oid, = w.engine.get(i)["legs"][0]["adjust_order"]
+    lose(w, oid), w.step(8)
+    l, = w.engine.get(i)["legs"]
+    assert l["status"] == "open" and l["qty"] == LOT and l["adjust_failed"] and "not found at broker" in l["note"] and w.held() == {c.h1.symbol: LOT}
+
+
+def test_a_rule_order_that_disappears(w, c):
+    i, oid = with_resting_order(w, c)
+    lose(w, oid), w.step(8)
+    assert w.engine.get(i)["legs"][0]["qty"] == LOT and "MISSING for BUY 130" in w.log(i) and w.state(i) == "running"
+
+
+def test_an_exit_order_that_disappears_is_sent_again(w, c):
+    i = w.algo([w.leg(c.h1)], [w.NEVER])
+    w.step(3)
+    w.on(c.h1, "SELL", "rest")
+    w.engine.exit_now(i), w.step(1)
+    oid, = w.engine.get(i)["legs"][0]["exit_order"]
+    lose(w, oid)
+    w.script.clear()
+    w.step(10)
+    assert not w.held() and w.state(i) == "done"
+
+
+# ------------------------------------------------------------------ rule orders and legs
+def test_a_rule_order_goes_to_the_open_leg_on_its_contract(w, c):
+    """Two legs on one contract, the first closed: the order belongs to the second."""
+    w.hold(c.h1, LOT)
+    e = w.engine.get(w.make([w.leg(c.h1, held=True), w.leg(c.h1)]))
+    e["legs"][1]["status"] = "open"
+    e["legs"][0]["status"] = "closed"
+    assert w.engine._leg_for(e, c.h1.token) is e["legs"][1]
+    e["legs"][1]["status"] = "closed"
+    assert w.engine._leg_for(e, c.h1.token) is e["legs"][0] and w.engine._leg_for(e, c.other.token) is None
+
+
+@pytest.mark.parametrize("press,says", [("stop", "Stop came in"), ("square_off", "Square off came in")])
+def test_what_the_log_says_was_pressed(w, c, press, says):
+    i = w.algo([w.leg(c.h1)], [w.rule("LTP(NIFTY)>26100", "orders", actions=[w.order(c.h2, "BUY"), w.order(c.other, "BUY")]), w.NEVER])
+    w.step(3)
+    place, done = w.broker.place_order, []
+    do = {"stop": lambda: w.engine.stop(i), "square_off": lambda: w.engine._square_off(w.engine.get(i), "test")}[press]
+
+    def slow(inst, *a, **k):
+        if inst is c.h2 and not done:
+            done.append(1)
+            do()
+        return place(inst, *a, **k)
+    w.broker.place_order = slow
+    w.price(w.nifty(), 26150), w.step(4)
+    assert says in w.log(i) and w.held().get(c.other.symbol) is None
+
+
+# ------------------------------------------------------------------ Start and Stop
+def test_stopped_before_entry_nothing_counts_as_not_sent(w, c):
+    i = w.algo([w.leg(c.h1), w.leg(c.h2)], [w.NEVER], [w.rule("LTP(NIFTY)>27000", "enter")])
+    w.step(2)
+    w.engine.stop(i)
+    assert w.legs(i) == ["pending", "pending"] and not w.sent
+
+
+def test_the_order_of_the_rule_that_ends_an_algo_is_left_to_fill(w, c):
+    o = w.order(c.other, "BUY", order_type="LIMIT", price=0.05)
+    i = w.algo([w.leg(c.h1)], [w.rule("LTP(NIFTY)>26100", "orders", actions=[o], stop=True), w.NEVER])
+    w.step(3)
+    w.price(w.nifty(), 26150), w.step(4)
+    assert len(w.open_orders()) == 1 and w.state(i) in ("done", "stopped"), w.log(i)

@@ -255,7 +255,9 @@ backend/
   forward.py       each expiry's forward (put-call parity) and the market-implied rate
   analytics.py     OI / PCR / max pain history, futures buildup, IV smile and term structure
   pairs.py         two instruments' candles on the bars they share
-  algos.py         algo engine: legs, entry/exit rules, order tracking, data/algos.json
+  algos/           algo engine (data/algos.json): engine.py runs it; store, edit, contracts, control, pnl,
+                   rules, orders and legs are its parts
+  files.py         state files saved whole; an unreadable one is kept as .corrupt-<n>
   scanner.py       movers scanner: live prices against samples, candles or daily closes
   dayfiles.py      NSE's daily price files
   expr/            custom conditions: formula.py (parser), functions.py (library), evaluator.py
