@@ -111,6 +111,8 @@ class Evaluator:
         try:
             with self.lock:
                 v = self._eval(ast, owner)
+        except RecursionError:
+            raise SheetError("#SYNTAX!", "formula is too long") from None
         finally:
             self.refill_missing()  # also when it failed for want of a price
         if isinstance(v, list):

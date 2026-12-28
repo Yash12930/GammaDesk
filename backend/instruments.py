@@ -211,7 +211,7 @@ class InstrumentStore:
         parts = t.split()
         name = parts[0]
         if len(parts) >= 2 and parts[1] == "FUT":
-            n = int(parts[2]) if len(parts) > 2 and parts[2].isdigit() else 0
+            n = int(parts[2]) if len(parts) > 2 and parts[2].isdecimal() else 0
             futs = self.futures(name)
             return futs[n] if n < len(futs) else None
         if len(parts) >= 3 and parts[2] in ("CE", "PE"):
@@ -222,7 +222,7 @@ class InstrumentStore:
             exps = self.expiries(name)
             if len(parts) >= 4:
                 sel = parts[3]
-                if sel.isdigit():
+                if sel.isdecimal():
                     exps = exps[int(sel):int(sel) + 1]
                 else:
                     try:
@@ -254,7 +254,10 @@ class InstrumentStore:
         kinds = {t for t in rest if t in ("CE", "PE", "FUT", "EQ", "IDX")}
         for t in rest:
             if re.fullmatch(r"\d{4}-\d{2}-\d{2}", t):
-                expiry = date.fromisoformat(t)
+                try:
+                    expiry = date.fromisoformat(t)
+                except ValueError:  # no such day
+                    return []
         dated = bool(expiry or exp_m)
         rank_kind = {"IDX": 0, "EQ": 1, "FUT": 2, "CE": 3, "PE": 3}
         rank_exch = {"INDEX": 0, "NSE": 0, "NFO": 0, "MCX": 0, "BSE": 1, "BFO": 1}

@@ -237,7 +237,10 @@ class Parser:
 
 def parse_formula(src: str, is_text=lambda fn, n: False):
     """src without the leading '='. is_text(function, n): whether its n-th argument (from 0) is a text."""
-    return Parser(src, is_text).parse()
+    try:
+        return Parser(src, is_text).parse()
+    except RecursionError:
+        raise SheetError("#SYNTAX!", "formula is nested too deep") from None
 
 
 def refs(node) -> set[str]:
