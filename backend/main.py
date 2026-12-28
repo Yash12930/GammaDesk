@@ -106,7 +106,25 @@ async def lifespan(_app: FastAPI):
         d.algos.start_loop()
     scanner.start_loop()
     yield
+    await asyncio.to_thread(_close)
     task.cancel()
+
+
+def _close() -> None:
+    """The server is stopping: finish what is being sent, save, close the feeds."""
+    until = time.time() + config.HEDGE_WAIT + 30
+    for d in desks.values():  # all at once, then wait for each
+        d.algos.closing = True
+    for d in desks.values():
+        for a in d.algos.close(until):
+            n = sum(l["status"] in ("open", "entering", "exiting") for l in a["legs"])
+            log.warning("%s%s %s is still active%s: not watched until the next start", "[paper] " if d.paper else "",
+                        "alert" if a["mode"] == "watch" else "algo", a["name"], f" with {n} open leg(s)" if n and a["mode"] != "watch" else "")
+    for p in providers.values():
+        try:
+            p.stop()
+        except Exception as e:
+            log.warning("%s: %s", p.name, e)
 
 
 app = FastAPI(title="Gamma Desk", lifespan=lifespan)

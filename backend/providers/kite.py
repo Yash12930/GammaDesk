@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import logging
 import math
+import threading
 import time
 from urllib.parse import quote
 from datetime import datetime
@@ -131,6 +132,24 @@ class KiteProvider(Provider):
         self._refused = False
         if self.ready:  # a new login while running: the streams are still on the old one
             reactor.callFromThread(self._restart_feed)
+
+    def stop(self) -> None:
+        feeds = [k for k in (self.ticker, self._mv) if k]
+        if not feeds or not reactor.running:
+            return
+        done = threading.Event()
+
+        def close() -> None:
+            for k in feeds:
+                try:
+                    k.stop_retry()
+                    if k.is_connected():
+                        k.close()
+                except Exception as e:
+                    log.warning("closing the feed: %s", e)
+            reactor.callLater(0.2, done.set)  # the close goes out first
+        reactor.callFromThread(close)
+        done.wait(2)
 
     def _restart_feed(self) -> None:
         """On the reactor thread."""

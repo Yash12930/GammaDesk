@@ -80,4 +80,4 @@ foreach ($o in $opened) {
     if ($up) { Write-Host "$($o.Label) : started, http://127.0.0.1:$($o.Port)" }
     else { Write-Host "$($o.Label) : NOT started. The reason is in its window, 'Gamma Desk - $($o.Label)'" -ForegroundColor Red }
 }
-Write-Host "Each account runs in its own minimized window. Closing a window stops that account."
+Write-Host "Each account runs in its own minimized window. To stop one: Ctrl+C in its window."

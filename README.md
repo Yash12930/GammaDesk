@@ -35,6 +35,8 @@ A browser-based trading terminal for NSE, BSE and MCX (NIFTY, SENSEX, BANKEX, st
 
 Open http://127.0.0.1:8000.
 
+Ctrl+C stops it: orders already being sent are finished, everything is saved. Active algos aren't watched until the next start, then they resume. A second Ctrl+C stops at once.
+
 Everything installs into the project's `.venv`. Nothing goes into your system Python.
 
 Manual setup:

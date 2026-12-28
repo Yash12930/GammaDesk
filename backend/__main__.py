@@ -2,6 +2,7 @@ import logging
 import os
 import socket
 import sys
+import time
 
 import uvicorn
 
@@ -21,7 +22,29 @@ def _listen(host: str, port: int) -> socket.socket:
     return s
 
 
-if __name__ == "__main__":
+class Server(uvicorn.Server):
+    """Ctrl+C stops it cleanly (main._close); a second one stops it at once."""
+    asked = 0.0
+
+    def handle_exit(self, sig, frame) -> None:
+        if not self.should_exit:
+            self.should_exit, self.asked = True, time.monotonic()  # not re-raised at the end, as uvicorn's own does
+            for d in self.desks.values():
+                d.algos.closing = True
+            _say("Stopping. Ctrl+C again stops at once.")
+        elif time.monotonic() - self.asked > 1:  # not the same press twice
+            _say("Stopped at once. Check Orders for anything that was being sent.")
+            os._exit(1)
+
+
+def _say(text: str) -> None:
+    try:
+        print(f"\n{text}", flush=True)
+    except RuntimeError:  # from a signal, in the middle of another print
+        pass
+
+
+def main() -> None:
     from .main import app, desks  # after config, so the desks are set up from .env
 
     try:
@@ -40,4 +63,18 @@ if __name__ == "__main__":
             lines.append(f"Paper desk NOT started: port {config.PAPER_PORT} is busy ({e.strerror}). Set PAPER_PORT in {config.ENV_FILE.name}.")
     print("\n".join(lines), flush=True)
     # one server, one process: both ports share the feed; the port a request arrives on picks its desk
-    uvicorn.Server(uvicorn.Config(app, host=config.HOST, port=config.PORT, log_level="info")).run(sockets=sockets)
+    server = Server(uvicorn.Config(app, host=config.HOST, port=config.PORT, log_level="info"))
+    server.desks = desks
+    server.run(sockets=sockets)
+    if server.asked:
+        _say("Stopped.")
+    logging.shutdown()
+    sys.stdout.flush()
+    os._exit(0 if server.started else 3)  # not held up by history downloads still queued
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except KeyboardInterrupt:  # before the server was up
+        _say("Stopped.")

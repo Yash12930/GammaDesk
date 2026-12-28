@@ -74,6 +74,9 @@ class Provider:
                 log.exception("%s failed to start", self.name)
                 self.message = f"start failed: {e}"
 
+    def stop(self) -> None:
+        """The server is stopping: close the live feed."""
+
     def status(self) -> dict:
         return {
             "name": self.name,

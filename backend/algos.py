@@ -372,6 +372,9 @@ class AlgoEngine:
         self._chain_at: dict[int, float] = {}  # token of an LTP leg's strikes -> when its price was first asked for
         self._steps: dict[str, threading.Event] = {}  # algo id -> its step is running; set once the loop may go on
         self._bak = self.state_file.with_name(self.state_file.name + ".bak")
+        self.closing = False   # the server is stopping: nothing new is started (see close)
+        self._loop_over = threading.Event()
+        self._loop_over.set()
         self._no_save = False  # a corrupt file couldn't be set aside: never write over it
         self._load()
 
@@ -1993,9 +1996,9 @@ class AlgoEngine:
         self._log(a, "Stopped" if state == "stopped" else f"Done: {why}")
 
     # ---------------------------------------------------------------- loop
-    def step(self) -> None:
+    def step(self, states: tuple = ACTIVE) -> None:
         with self.lock:
-            work = [a for a in self.algos if a["state"] in ACTIVE]
+            work = [a for a in self.algos if a["state"] in states]
         for a in work:  # one after another, but one that is sending a batch doesn't hold up the rest
             if a["id"] in self._steps:
                 continue
@@ -2178,14 +2181,40 @@ class AlgoEngine:
         return v
 
     def start_loop(self) -> None:
+        self._loop_over.clear()
         threading.Thread(target=self._loop, daemon=True, name=f"algo-engine-{self.desk}").start()
 
     def _loop(self) -> None:
         while True:
             t0 = _now()
+            ready = self.data.ready
+            if self.closing and not self._steps and not (ready and any(a["state"] == "exiting" for a in self.algos)):
+                break  # a step still under way may turn into an exit, so it's waited for
             try:
-                if self.data.ready:
-                    self.step()
+                if ready:  # stopping: only the exits already under way go on
+                    self.step(("exiting",) if self.closing else ACTIVE)
             except Exception:
                 log.exception("algo loop failed")
             time.sleep(max(0.1, self.interval - (_now() - t0)))
+        self._loop_over.set()
+
+    def close(self, until: float) -> list[dict]:
+        """The server is stopping. Rules are no longer checked; orders already being sent, and exits under way, are
+        finished (until then at most). No order is sent or cancelled for it: active algos stay active and go on at the
+        next start. Returns those."""
+        self.closing = True
+        said = False
+        while (self._steps or not self._loop_over.is_set()) and _now() < until:
+            busy = [a["name"] for a in list(self.algos) if a.get("_busy") or a["state"] == "exiting"]
+            if busy and not said:
+                said = True
+                log.warning("waiting for orders being sent: %s", ", ".join(busy))
+            time.sleep(0.05)
+        if self.lock.acquire(timeout=3):  # held only by a broker call that hangs
+            try:
+                self._save()
+            finally:
+                self.lock.release()
+        else:
+            log.error("%s algos: a broker call didn't end, so the last changes may not be saved", self.desk)
+        return [a for a in self.algos if a["state"] in ACTIVE]
