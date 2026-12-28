@@ -587,7 +587,22 @@ class AlgoEngine:
                         "actions": actions, "basket": basket, "stop": bool(r.get("stop")) and then in FIRES})
         return out
 
+    @staticmethod
+    def _shape(body: dict) -> None:
+        """Lists of objects where the page sends them, so that what reads them can rely on it."""
+        def objects(v, what: str) -> list[dict]:
+            if v is not None and not (isinstance(v, list) and all(isinstance(x, dict) for x in v)):
+                raise AlgoError(f"{what} must be a list of objects")
+            return v or []
+        for l in objects(body.get("legs"), "legs"):
+            if l.get("atm") and not isinstance(l["atm"], dict):
+                raise AlgoError("a leg's atm must be an object")
+        for key in RULE_SETS:
+            for r in objects(body.get(key), key):
+                objects(r.get("actions"), "a rule's actions")
+
     def _clean(self, body: dict, old: Optional[dict] = None) -> dict:
+        self._shape(body)
         a = dict(old) if old else {
             "id": uuid.uuid4().hex[:8], "state": "draft", "created": _now(), "legs": [], "log": [],
             "pnl": 0.0, "peak": None, "low": None, "realised": 0.0, "exit_reason": None, "started": None, "ended": None,
@@ -847,6 +862,8 @@ class AlgoEngine:
             elif a or legs is not None:
                 pnl = self._preview_pnl(legs if legs is not None else a["legs"], mode or (a["mode"] if a else "enter"))
                 self.ev.algo_vars[key] = {"pnl": pnl, "peak": pnl, "legs": self._leg_refs(legs if legs is not None else a["legs"])}
+            else:  # not in an algo: none left over from an earlier test
+                self.ev.algo_vars.pop(key, None)
             res = self.ev.test(expr, f"{key}:test")
             if res["ok"]:  # every formula here is a rule: TRUE or FALSE, as the engine reads it
                 try:
@@ -1518,7 +1535,11 @@ class AlgoEngine:
     def _basket_actions(self, a: dict, r: dict, label: str) -> list[dict]:
         """The orders of a rule's basket as it is now (buys first), as rule actions with their own order details.
         All or nothing: if any of its instruments is no longer listed, none is sent."""
-        b = baskets.get(r.get("basket") or "")
+        try:
+            b = baskets.get(r.get("basket") or "")
+        except OSError as e:
+            self._log(a, f"{label}: could not read the baskets ({e}); nothing sent", "error")
+            return []
         if not b:
             self._log(a, f"{label}: its basket was deleted; nothing sent", "error")
             return []

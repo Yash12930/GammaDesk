@@ -261,7 +261,7 @@ def spot(underlying: str = config.UNDERLYING):
 @app.get("/api/quotes")
 def quotes(tokens: str):
     _require_ready()
-    toks = [int(t) for t in tokens.split(",") if t.strip().isdigit()][:500]
+    toks = [int(t) for t in tokens.split(",") if t.strip().isdecimal()][:500]
     _ensure_quotes(toks)
     return {t: hub.latest.get(t) for t in toks}
 
@@ -400,7 +400,10 @@ def option_chain(underlying: str = config.UNDERLYING, expiry: Optional[str] = No
     exps = store.expiries(underlying)
     if not exps:
         raise HTTPException(404, f"no options listed for {underlying}")
-    exp = date.fromisoformat(expiry) if expiry else exps[0]
+    try:
+        exp = date.fromisoformat(expiry) if expiry else exps[0]
+    except ValueError:
+        raise HTTPException(400, "expiry must be YYYY-MM-DD")
     chain = store.chain(underlying, exp)
     if not chain:
         raise HTTPException(404, f"no {underlying} options for {exp}")
@@ -483,7 +486,7 @@ def analytics_oi(underlying: str = config.UNDERLYING, expiry: Optional[str] = No
     try:
         exp = date.fromisoformat(expiry) if expiry else exps[0]
         return analytics.oi(underlying, exp, max(1, min(strikes, 40)),
-                            [int(t) for t in track.split(",") if t.strip().isdigit()][:8])
+                            [int(t) for t in track.split(",") if t.strip().isdecimal()][:8])
     except ValueError:
         raise HTTPException(400, "expiry must be YYYY-MM-DD")
     except LookupError as e:
@@ -1275,7 +1278,7 @@ async def ws_endpoint(websocket: WebSocket):
     try:
         while True:
             msg = json.loads(await websocket.receive_text())
-            toks = [int(t) for t in msg.get("tokens", []) if str(t).isdigit()]
+            toks = [int(t) for t in msg.get("tokens", []) if str(t).isdecimal()]
             if msg.get("op") == "subscribe" and toks:
                 client.tokens.update(toks)
                 await asyncio.to_thread(data.subscribe, toks)

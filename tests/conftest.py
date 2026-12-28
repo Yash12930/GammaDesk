@@ -359,6 +359,24 @@ def tune(monkeypatch):
 
 
 @pytest.fixture
+def during(monkeypatch, clock):
+    """during(when, do): do() the first time when() is true while a batch waits, as if from the page."""
+    from backend import batch
+
+    def set_(when, do) -> list:
+        done: list = []
+
+        def nap(s: float) -> None:
+            clock.sleep(s)
+            if not done and when():
+                done.append(1)
+                done.append(do())
+        monkeypatch.setattr(batch, "_nap", nap)
+        return done
+    return set_
+
+
+@pytest.fixture
 def client(w):
     from starlette.testclient import TestClient
     return TestClient(main.app, base_url="http://127.0.0.1:8765", raise_server_exceptions=False)  # no "with": the loops don't start
@@ -375,3 +393,85 @@ def refused(fn, *a, **k) -> str:
 def _clean_up():
     yield
     shutil.rmtree(DATA, ignore_errors=True)
+
+
+class FakeKite:
+    """What KiteConnect answers. fail[name]: an exception that call raises; calls: (name, kwargs) of each."""
+    VARIETY_REGULAR, VALIDITY_DAY = "regular", "DAY"
+
+    def __init__(self) -> None:
+        self.calls, self.fail, self.book, self.pos, self.q, self.token = [], {}, [], [], {}, None
+        self.placed_anyway = False  # a failing place_order did reach the exchange
+
+    def _call(self, name: str, **k):
+        self.calls.append((name, k))
+        e = self.fail.get(name)
+        if isinstance(e, list):
+            e = e.pop(0) if e else None
+        if e:
+            raise e
+
+    def set_access_token(self, t): self.token = t
+    def set_session_expiry_hook(self, f): self.hook = f
+    def login_url(self): return "https://kite.example/connect/login?api_key=k&v=3"
+
+    def profile(self):
+        self._call("profile", token=self.token)
+        return {}
+
+    def generate_session(self, request_token, api_secret):
+        self._call("generate_session", request_token=request_token)
+        return {"access_token": "new"}
+
+    def place_order(self, **k):
+        failing = bool(self.fail.get("place_order"))
+        if self.placed_anyway or not failing:
+            self.book.append({"order_id": f"K{len(self.book) + 1}", "order_timestamp": None, "tradingsymbol": k["tradingsymbol"], "exchange": k["exchange"], "instrument_token": 0,
+                              "transaction_type": k["transaction_type"], "quantity": k["quantity"], "order_type": k["order_type"], "product": k["product"],
+                              "status": "OPEN", "tag": k.get("tag"), "variety": "regular"})
+        self._call("place_order", **k)
+        return self.book[-1]["order_id"]
+
+    def orders(self):
+        self._call("orders")
+        return self.book
+
+    def cancel_order(self, variety, order_id): self._call("cancel_order", variety=variety, order_id=order_id)
+
+    def positions(self):
+        self._call("positions")
+        return {"net": self.pos}
+
+    def quote(self, names):
+        self._call("quote", names=names)
+        return {n: self.q[n] for n in names if n in self.q}
+
+    def sent(self) -> list[dict]:
+        return [k for n, k in self.calls if n == "place_order"]
+
+
+@pytest.fixture
+def kite(w, monkeypatch):
+    """The Kite provider on a fake Kite, with the mock's instruments."""
+    from backend.providers.kite import KiteProvider
+    monkeypatch.setattr(config, "KITE_API_KEY", "k")
+    monkeypatch.setattr(config, "KITE_API_SECRET", "s")
+    p = KiteProvider(main.hub)
+    p.kite, p.access_token, p.instruments, p.ready, p.message = FakeKite(), "tok", feed.instruments, True, "live"
+    return p
+
+
+@pytest.fixture
+def live(w, kite, monkeypatch):
+    """A server whose main desk is Kite (real orders switched on), with a paper desk on port 8766."""
+    monkeypatch.setattr(config, "PAPER_PORT", 8766)
+    monkeypatch.setattr(config, "ALLOW_LIVE_ORDERS", True)
+    monkeypatch.setattr(main, "desks", {"main": main.Desk("main", kite, DATA / "algos_live.json"), "paper": w.desk})
+    monkeypatch.setattr(main, "providers", {"mock": feed, "kite": kite})
+    return kite
+
+
+@pytest.fixture
+def paper_client(live):
+    from starlette.testclient import TestClient
+    return TestClient(main.app, base_url="http://127.0.0.1:8766", raise_server_exceptions=False)

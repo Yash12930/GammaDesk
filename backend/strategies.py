@@ -43,7 +43,7 @@ def clean_leg(leg: dict) -> dict:
     except ValueError:
         raise StrategyError("leg expiry must be YYYY-MM-DD")
     strike = leg.get("strike")
-    if kind != "FUT" and not isinstance(strike, (int, float)):
+    if kind != "FUT" and (isinstance(strike, bool) or not isinstance(strike, (int, float)) or not math.isfinite(strike)):
         raise StrategyError("an option leg needs a strike")
     lots = leg.get("lots")
     if not isinstance(lots, (int, float)) or not math.isfinite(lots) or lots != int(lots) or lots < 1:
