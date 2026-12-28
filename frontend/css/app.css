@@ -379,6 +379,7 @@ table.grid td.l, table.grid th.l { text-align: left; }
 .ad-desc[open] summary span { display: none; }
 .ad-desc textarea { display: block; width: 100%; box-sizing: border-box; margin: 4px 0 3px; min-height: 52px; max-height: 240px; resize: vertical; field-sizing: content;
   background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 3px; padding: 4px 7px; font: inherit; outline: none; }
+:root[data-theme="light"] .ad-desc textarea { background: var(--panel); }
 .ad-desc textarea:focus { border-color: var(--accent); }
 /* list on top: one row of algo tabs above the editor */
 .algo-split.top { grid-template-columns: 1fr; grid-template-rows: auto 1fr; }

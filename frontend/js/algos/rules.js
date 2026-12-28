@@ -22,7 +22,7 @@ export function rulesPart(ui) {
     const live = a && a.id === f.id ? a[key] || [] : [];
     // legs a rule's order can be on; before entry an ATM leg has no contract of its own yet
     const legInsts = f.legs.map((l, n) => ({ l, n })).filter(({ l }) => l.token && !(entry && l.atm));
-    const onLeg = ({ l, n }) => ({ leg: l.atm ? n : null, token: l.token, symbol: l.symbol, lot_size: l.lot_size, tick_size: l.tick_size });
+    const onLeg = ({ l, n }) => ({ leg: l.atm ? n : null, token: l.token, symbol: l.symbol, exchange: l.exchange, lot_size: l.lot_size, tick_size: l.tick_size });
     const cards = rules.map((r, n) => {
       const thenSel = el("select", { onchange: (e) => {
         r.then = e.target.value;
@@ -110,7 +110,7 @@ export function rulesPart(ui) {
     const res = el("div", { class: "xp-results hidden" });
     typing(q, async (text) => (await api(`/api/search?q=${encodeURIComponent(text)}&limit=30&options=true`)).filter((i) => i.tradable), (hits) => {
       res.replaceChildren(...(hits.length ? hits.map((i) => el("div", { class: "xp-hit", onclick: () => {
-        Object.assign(x, { leg: null, token: i.token, symbol: i.symbol, lot_size: i.lot_size, tick_size: i.tick_size }); if (!x.qty) x.qty = i.lot_size; ui.touch(); ui.renderDetail();
+        Object.assign(x, { leg: null, token: i.token, symbol: i.symbol, exchange: i.exchange, lot_size: i.lot_size, tick_size: i.tick_size }); if (!x.qty) x.qty = i.lot_size; ui.touch(); ui.renderDetail();
       } }, el("span", {}, instLabel(i)), el("span", { class: "muted" }, `${i.exchange} · ${i.symbol}`))) : [el("div", { class: "muted", style: "padding:6px 10px" }, "No match")]));
       res.classList.remove("hidden");
     }, () => res.classList.add("hidden"));

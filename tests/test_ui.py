@@ -727,6 +727,45 @@ def test_an_alert_without_rules(p):
     assert "need legs" in a.block()
 
 
+def test_the_product_follows_what_is_traded(p, al):
+    """Stocks CNC, F&O NRML, in the box, the confirmation, the orders and a basket; MIS stays MIS."""
+    box = "[...document.querySelectorAll('#al-detail .ad-sec select')].find(s=>[...s.options].some(o=>o.text==='MIS'))"
+    seen = lambda: p.js(f"(s=>[s.selectedOptions[0].text,[...s.options].map(o=>o.text)])({box})")
+    sent = lambda: sorted((o["symbol"][:8], o["product"], o["status"]) for o in p.server.get("/api/orders"))
+    a = al.new()
+    assert seen() == ["NRML", ["NRML", "MIS"]]
+    a.add(), a.name(0, "RELIANCE", "Enter"), a.row(0, lambda r: r["sym"] == "RELIANCE" and r["price"])
+    assert seen() == ["CNC", ["CNC", "MIS"]]
+    a.start(), a.state("done")
+    assert "BUY 1 RELIANCE" in p.dialogs[-1] and " CNC " in p.dialogs[-1] and "NRML" not in p.dialogs[-1]
+    assert sent() == [("RELIANCE", "CNC", "COMPLETE")]
+    # both kinds, and a rule's order on another instrument counts too
+    p.server.post("/api/paper/reset")
+    a.new().add()
+    assert seen()[0] == "NRML"
+    a.add(), a.name(1, "INFY", "Enter"), a.row(1, lambda r: r["sym"] == "INFY" and r["price"])
+    assert seen() == ["NRML / CNC", ["NRML / CNC", "MIS"]]
+    a.btn("Save to basket"), p.until("T.all('.modal').length"), p.click(".modal", "New basket"), p.toast("Added to basket")
+    assert [x["product"] for x in p.server.get("/api/baskets")[0]["items"]] == ["NRML", "CNC"]
+    a.start(), a.state("done")
+    assert sent() == [("INFY", "CNC", "COMPLETE"), ("NIFTY261", "NRML", "COMPLETE")]
+    # MIS, kept when the instrument changes
+    p.server.post("/api/paper/reset")
+    a.new().add(), p.js(f"T.set({box},'MIS')")
+    a.name(0, "TCS", "Enter"), a.row(0, lambda r: r["sym"] == "TCS" and r["price"])
+    assert seen() == ["MIS", ["CNC", "MIS"]]
+    a.start(), a.state("done")
+    assert " MIS " in p.dialogs[-1] and sent() == [("TCS", "MIS", "COMPLETE")]
+
+
+def test_the_description_is_white_in_the_light_theme(p, both):
+    both.new(), p.click(f"{both.box} .ad-desc summary")
+    bg = lambda: p.js("getComputedStyle(document.querySelector('%s .ad-desc textarea')).backgroundColor" % both.box)
+    dark = bg()
+    p.js("document.querySelector('#theme-pick [data-t=light]').click()")
+    assert bg() == "rgb(255, 255, 255)" != dark
+
+
 # ------------------------------------------------------------------ positions and baskets
 def buy(p, q, side="BUY", lots=1):
     i = next(x for x in p.server.get("/api/search", q=q, options="true") if x["tradable"])

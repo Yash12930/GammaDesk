@@ -56,6 +56,18 @@ export const legsEditable = (a) => !a || (["draft", "done", "stopped"].includes(
 /** @param {Algo} a */
 export const typeLocked = (a) => !!a && (ACTIVE.includes(a.state) || a.legs.some((l) => ["open", "entering", "exiting"].includes(l.status)));
 
+// the product an order really goes in, as the server sends it: CNC is for stocks, NRML for F&O and MCX
+/** @param {string | undefined} exchange @param {string} product @returns {string} */
+export const orderProduct = (exchange, product) => product === "MIS" ? "MIS" : exchange === "NSE" || exchange === "BSE" ? "CNC" : "NRML";
+
+// what an algo's orders go in when they aren't MIS, by what it trades: CNC, NRML, or both
+/** @param {Form} f */
+export function deliveryProducts(f) {
+  const xs = [...f.legs, ...[...f.entry_rules, ...f.rules].flatMap((r) => (r.then === "orders" ? r.actions.filter((x) => x.token) : []))];
+  const got = new Set(xs.map((x) => orderProduct(x.exchange, "NRML")));
+  return got.size ? ["NRML", "CNC"].filter((p) => got.has(p)) : ["NRML"];
+}
+
 // of a contract's position rows (one per product): the one in this product, else the largest (as the server adopts)
 export const pickRow = (rows, product) => rows.find((p) => String(p.product || "").toUpperCase() === product)
   || rows.reduce((m, p) => (Math.abs(p.qty) > Math.abs(m.qty) ? p : m));

@@ -1,7 +1,7 @@
 // The editor on the right: header, description, order settings, then the legs and rules.
 import { Feed } from "../api.js";
 import { el } from "../fmt.js";
-import { resumable, ACTIVE, canSquare, forceOptions, typeLocked } from "./text.js";
+import { resumable, ACTIVE, canSquare, forceOptions, typeLocked, deliveryProducts } from "./text.js";
 
 /** @param {Ui} ui @returns {DetailPart} */
 export function detailPart(ui) {
@@ -56,12 +56,12 @@ export function detailPart(ui) {
 
   /** @param {Form} f @param {Algo} a */
   function secMode(f, a) {
-    const locked = typeLocked(a);
+    const locked = typeLocked(a), keep = deliveryProducts(f);
     return el("div", { class: "ad-sec" },
       el("h3", {}, "Orders"),
       el("label", { class: "muted", style: "font-size:12px" }, "Product ",
         el("select", { disabled: locked, title: locked ? "Fixed while it runs or holds legs" : "", onchange: (e) => { f.product = e.target.value; ui.touch(); } },
-          ...["NRML", "MIS", "CNC"].map((p) => el("option", { selected: p === f.product }, p)))),
+          el("option", { value: keep[0], selected: f.product !== "MIS" }, keep.join(" / ")), el("option", { selected: f.product === "MIS" }, "MIS"))),
       el("div", { class: "help", style: "margin:8px 0 0" },
         "Sends the legs' orders at entry, then exits by the exit rules. Every leg's order is sent exactly as typed; an ATM or LTP leg's strike is worked out at entry. Held legs (+ From my positions) also count what you hold."));
   }

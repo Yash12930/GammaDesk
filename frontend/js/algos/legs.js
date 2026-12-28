@@ -3,7 +3,7 @@ import { Feed, api } from "../api.js";
 import { addToBasket, getBaskets, saveBasketEdits, basketDirty } from "../baskets.js";
 import { el, isWhole, isLotQty, int, toast, pxProblem, toTick, cls, signed } from "../fmt.js";
 import { underlyings } from "./data.js";
-import { legsEditable, atmText, typeText, LEG_REF, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts } from "./text.js";
+import { legsEditable, atmText, typeText, LEG_REF, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts, orderProduct } from "./text.js";
 
 /** @param {Ui} ui @returns {LegsPart} */
 export function legsPart(ui) {
@@ -131,7 +131,7 @@ export function legsPart(ui) {
     const price = (l) => (l.atm && l.order_type === "LIMIT" ? toTick(Feed.get(Number(l.token))?.ltp || 0, l.tick_size, l.side) : Number(l.price) || 0);
     const none = f.legs.find((l) => l.atm && l.order_type === "LIMIT" && !price(l));
     if (none && f.mode === "enter") { toast(`Not added: no price for ${none.symbol} yet`, "err"); return; }
-    const items = f.legs.map((l) => ({ token: Number(l.token), side: l.side, qty: Number(l.lots) * (l.lot_size || 1), product: f.product,
+    const items = f.legs.map((l) => ({ token: Number(l.token), side: l.side, qty: Number(l.lots) * (l.lot_size || 1), product: orderProduct(l.exchange, f.product),
       order_type: f.mode === "enter" ? l.order_type || "MARKET" : "MARKET", price: price(l), trigger_price: Number(l.trigger_price) || 0 }));
     await addToBasket(items, `${items.length} leg(s)`);
   }

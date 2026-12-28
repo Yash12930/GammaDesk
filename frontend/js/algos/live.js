@@ -1,7 +1,7 @@
 // Prices, P&L and states painted onto the page without redrawing it.
 import { api, Feed } from "../api.js";
 import { px, signed, cls, el } from "../fmt.js";
-import { toForm, signedQty, sideQty, pickRow, ACTIVE, LEG_STATUS, entryText } from "./text.js";
+import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, entryText } from "./text.js";
 
 /** @param {Ui} ui @returns {LivePart} */
 export function livePart(ui) {
@@ -75,7 +75,7 @@ export function livePart(ui) {
       A.posDone = seq;
       A.posRows = new Map();
       for (const p of pos.filter((p) => p.qty && p.token)) A.posRows.set(Number(p.token), [...(A.posRows.get(Number(p.token)) || []), p]);
-      const picked = [...A.posRows].map(([t, rows]) => /** @type {[number, Position]} */ ([t, pickRow(rows, A.form?.product || "NRML")]));
+      const picked = [...A.posRows].map(([t, rows]) => /** @type {[number, Position]} */ ([t, pickRow(rows, orderProduct(rows[0].exchange, A.form?.product || "NRML"))]));
       A.posAvg = new Map(picked.map(([t, p]) => [t, Number(p.avg_price)]));
       A.posQty = new Map(picked.map(([t, p]) => [t, Number(p.qty)]));
       A.posRow = new Map(picked);

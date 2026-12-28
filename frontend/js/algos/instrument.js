@@ -24,7 +24,7 @@ export function instrumentPart(ui) {
       lot_size: i.lot_size || 1, multiplier: i.multiplier || 1, tick_size: i.tick_size || null, max_qty: i.max_qty || null, atm_strike: i.atm_strike ?? null });
     l.qtyBad = null;
     const n = f.legs.indexOf(l);
-    for (const r of [...f.rules, ...f.entry_rules]) for (const x of r.actions) if (x.leg === n) Object.assign(x, { token: i.token, symbol: i.symbol, lot_size: l.lot_size, tick_size: l.tick_size });
+    for (const r of [...f.rules, ...f.entry_rules]) for (const x of r.actions) if (x.leg === n) Object.assign(x, { token: i.token, symbol: i.symbol, exchange: i.exchange, lot_size: l.lot_size, tick_size: l.tick_size });
     Feed.subscribe([Number(l.token)]);
   }
 
