@@ -363,11 +363,12 @@ def test_history_that_cannot_be_read(s):
     assert len(until(s, "fno", 5, 1, days=3)["rows"]) == 2
 
 
-def test_daily_closes_are_kept_on_disk(s, clock, monkeypatch):
+def test_daily_closes_are_kept_on_disk(s, clock, tmp_path):
     s.f.hist = {(1, "1D"): daily((THU, 90), (FRI, 100), (NOW.date(), 0))}  # a day without a close is no session
     d = s.daily
+    d.path = tmp_path / "closes.json"
     assert d.get([1]) == {} and real_wait(lambda: d.path.exists()) and d.pending() == 0
-    new = sc.DailyCloses(lambda: s.f)
+    new = sc.DailyCloses(lambda: s.f, d.path)
     assert new.get([1]) == {1: [["2026-12-24", 90], ["2026-12-25", 100]]}
     clock.to(NOW + dt.timedelta(days=1))  # a session has closed since
     assert new.get([1]) == {} and real_wait(lambda: new.get([1]))
@@ -375,7 +376,7 @@ def test_daily_closes_are_kept_on_disk(s, clock, monkeypatch):
     new._save()
     assert json.loads(new.path.read_text()) == {}
     d.path.write_text("[{")
-    assert sc.DailyCloses(lambda: s.f).closes == {}
+    assert sc.DailyCloses(lambda: s.f, d.path).closes == {}
 
 
 def test_a_failing_save_does_not_end_the_fetching(s, monkeypatch):

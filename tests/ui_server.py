@@ -1,8 +1,11 @@
 """The server the browser tests use: mock prices that stand still until a test moves them, paper orders, its own state.
+NIFTY's last expiry has a lot of 75, the others 65 (as when the exchange changes it).
   GET /test/price?name=NIFTY&p=26000   this underlying is at p now (its futures and options follow)
   GET /test/broker?symbol=&side=&how=  how the next orders on it go: refuse | rest | "" (as usual)
-  GET /test/reset                      no algos, baskets, orders or positions, the first prices"""
+  GET /test/whose                      its DATA_DIR
+  GET /test/reset                      no algos, baskets, strategies, orders or positions, the first watchlists and prices"""
 import datetime as dt
+import functools
 import os
 import sys
 from pathlib import Path
@@ -19,17 +22,24 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import uvicorn  # noqa: E402
 
-from backend import baskets, config, main  # noqa: E402
-from backend.providers import ProviderError  # noqa: E402
+from backend import baskets, config, main, strategies, watchlists  # noqa: E402
+from backend.providers import ProviderError, mock  # noqa: E402
 
 assert main.broker is main.paper and not config.ALLOW_LIVE_ORDERS and "data-test" in config.DATA_DIR.parts
 feed, RULES = main.data, {}
 _place = main.paper.place_order
 feed._rng.gauss = lambda *a: 0.0  # no random moves
+mock.years_to_expiry = functools.cache(mock.years_to_expiry)  # nor time decay: a limit at the price just read would not fill
+
+
+def push():
+    """Every price known so far, again, all at once (a chain read now must not mix old and new ones)."""
+    main.hub.push_many([feed._tick(t) for t in list(main.hub.latest)])
 
 
 def price(name: str, p: float):
     feed._state[feed._name_token[name]]["price"] = float(p)
+    push()
     return {"ok": True}
 
 
@@ -48,10 +58,13 @@ def reset():
         e._save()
     for b in baskets.all_baskets():
         baskets.delete(b["id"])
+    for s in (strategies, watchlists):
+        s.FILE.unlink(missing_ok=True)
     RULES.clear()
     main.paper.reset()
     for t, p in START.items():
         feed._state[t]["price"] = p
+    push()
     return {"ok": True}
 
 
@@ -70,13 +83,24 @@ _load = feed.load_instruments
 
 def load():
     items = _load()
+    last = max(i.expiry for i in items if i.name == "NIFTY" and i.kind == "CE")
+    for i in items:
+        if i.name == "NIFTY" and i.kind != "IDX" and i.expiry == last:
+            i.lot_size = 75
     START.update({t: s["price"] for t, s in feed._state.items()})
     return items
 
 
 START: dict = {}
 feed.load_instruments = load
-for path, fn in (("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
+
+
+def whose():
+    """Which run's server this is: another's can have taken the port."""
+    return {"dir": os.environ["DATA_DIR"]}
+
+
+for path, fn in (("/test/whose", whose), ("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
     main.app.add_api_route(path, fn)
     main.app.router.routes.insert(0, main.app.router.routes.pop())  # before the page's catch-all
 uvicorn.run(main.app, host="127.0.0.1", port=config.PORT, log_level="warning")

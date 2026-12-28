@@ -13,7 +13,6 @@ import sys
 import tempfile
 import threading
 import time
-import urllib.error
 import urllib.parse
 import urllib.request
 from pathlib import Path
@@ -68,22 +67,35 @@ class Server:
     """tests/ui_server.py in a process of its own."""
 
     def __init__(self) -> None:
-        self.port, self.out = free_port(), DATA.with_name(DATA.name + "-ui.log")
+        self.out = DATA.with_name(DATA.name + "-ui.log")
         self.state = DATA.with_name(DATA.name + "-ui")
         shutil.rmtree(self.state, ignore_errors=True)
         self.out.parent.mkdir(parents=True, exist_ok=True)
         self._log = open(self.out, "w")
+        for _ in range(5):
+            if self._start():
+                return
+        raise AssertionError(self.out.read_text(errors="replace"))
+
+    def _start(self) -> bool:
+        """False: another program took the port first."""
+        self.port = free_port()
         env = {**CLEAN_ENV, "DATA_DIR": str(self.state), "PORT": str(self.port), "PYTHONIOENCODING": "utf-8"}
         self.proc = subprocess.Popen([sys.executable, str(ROOT / "tests" / "ui_server.py")], cwd=ROOT, env=env, stdout=self._log, stderr=subprocess.STDOUT)
         end = time.monotonic() + 40
-        while True:
+        while self.proc.poll() is None:
             try:
+                if self.get("/test/whose")["dir"] != str(self.state):
+                    break
                 if self.get("/api/status")["data"]["ready"]:
-                    return
-            except (urllib.error.URLError, ConnectionError, TimeoutError):
+                    return True
+            except (OSError, ValueError, KeyError):  # not up yet, or something else answers there
                 pass
-            assert self.proc.poll() is None and time.monotonic() < end, self.out.read_text(errors="replace")
+            assert time.monotonic() < end, self.out.read_text(errors="replace")
             _sleep(0.1)
+        self.proc.kill()
+        self.proc.wait()
+        return False
 
     def call(self, method: str, path: str, body=None):
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}{path}", method=method, data=None if body is None else json.dumps(body).encode(),
@@ -111,10 +123,19 @@ class Chrome:
                                       "--no-default-browser-check", "--disable-extensions", "--disable-background-networking", "--disable-component-update", "--mute-audio",
                                       "--host-resolver-rules=MAP * ~NOTFOUND , EXCLUDE 127.0.0.1", "about:blank"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
         f, end = Path(self.dir) / "DevToolsActivePort", time.monotonic() + 30
-        while not (f.exists() and f.read_text().strip()):
-            assert self.proc.poll() is None and time.monotonic() < end, "Chrome did not start"
+        while not (port := self._port(f)):
+            if self.proc.poll() is not None or time.monotonic() > end:
+                self.close()
+                raise AssertionError("Chrome did not start")
             _sleep(0.05)
-        self.port = int(f.read_text().split()[0])
+        self.port = port
+
+    @staticmethod
+    def _port(f: Path) -> int:
+        try:
+            return int(f.read_text().split("\n")[0] or 0)
+        except OSError:  # not there yet, or being written
+            return 0
 
     def new_tab(self) -> dict:
         r = urllib.request.Request(f"http://127.0.0.1:{self.port}/json/new?about:blank", method="PUT")
@@ -282,5 +303,7 @@ class Page:
         return self.cmd("Profiler.takePreciseCoverage")["result"]
 
     def close(self) -> None:
+        if os.getenv("UI_COVERAGE"):  # a folder: what of the page's code ran
+            Path(os.environ["UI_COVERAGE"], self._tab["id"] + ".json").write_text(json.dumps(self.coverage()))
         self.cmd("Page.close")
         self._conn.__exit__(None, None, None)

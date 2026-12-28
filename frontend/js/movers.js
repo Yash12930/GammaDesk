@@ -24,7 +24,8 @@ const SORTS = [
 let lastData = null;
 
 const KEY = "movers-settings";
-const S = Object.assign({ universe: "fno", minutes: 5, hours: 3, days: 5, unit: "min", pct: 2, direction: "up", auto: true, sort: null }, JSON.parse(localStorage.getItem(KEY) || "{}"));
+const remembered = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };  // a bad value: as at first
+const S = Object.assign({ universe: "fno", minutes: 5, hours: 3, days: 5, unit: "min", pct: 2, direction: "up", auto: true, sort: null }, remembered());
 const REFRESH_MS = 2000;
 const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20] };
 const FIELD = { min: "minutes", hours: "hours", days: "days" };  // "open" has no number

@@ -687,7 +687,7 @@ def test_start_refused_by_the_server(p, al):
     a.start()
     p.toast("already TRUE")
     assert "⚠ TRUE NOW" in p.dialogs[-1] and a.state() == "draft"
-    a.rule("NOPE(1)"), a.start(), p.until("T.all('.toast.err').length")
+    p.idle(), a.rule("NOPE(1)"), a.start(), p.until("T.all('.toast.err').length")
     assert a.state() == "draft"
 
 
@@ -988,6 +988,8 @@ def test_the_layout_is_remembered(p):
 
 def test_a_damaged_memory_is_ignored(p):
     p.js("localStorage.setItem('tab-layout','{\"left\":[\"nope\",\"chart\"],\"right\":7}'.replace('7','[\"orders\",\"orders\"]'))")
+    for k in ("an-hidden", "an-view", "movers", "pair", "wl-sort", "show:positions", "wl-active", "bk-last"):
+        p.js("localStorage.setItem(%s,'{oops')", k)
     p.open(fresh=False)
     assert sorted(p.js("[...document.querySelectorAll('.pane-tabs .tab')].map(t=>t.dataset.view)")) == sorted(TABS)
 
@@ -1007,3 +1009,878 @@ def test_the_wheel_leaves_a_number_alone(p, al):
     p.cmd("Input.dispatchMouseEvent", type="mouseWheel", x=at[0], y=at[1], deltaX=0, deltaY=100)
     p.until("document.activeElement===document.body")
     assert al.rows()[0]["qty"] == "65"
+
+
+# ------------------------------------------------------------------ Positions and Orders
+ROWS = "T.all('#%s tr').map(r=>[...r.cells].map(c=>c.innerText.trim())).filter(r=>r.length)"
+
+
+def right(p, view):
+    """The tab on the right side: a full table."""
+    p.js("document.querySelector('.tab[data-view=\"%s\"]').dispatchEvent(new MouseEvent('contextmenu',{bubbles:true,clientX:300,clientY:60}))" % view)
+    p.click(".tab-menu", "Move to right side")
+    p.until(f"document.getElementById('view-{view}').closest('.pane-views').dataset.pane", "right")
+
+
+def order(p, i, side="BUY", lots=1, **more):
+    return p.server.post("/api/orders", {"token": i["token"], "side": side, "qty": i["lot_size"] * lots, "order_type": "MARKET", "product": "NRML", "price": 0, "trigger_price": 0, **more})
+
+
+def num(s):
+    s = s.replace(",", "").replace("₹", "").replace("%", "").replace("+", "")
+    return float(s)
+
+
+def held(p):
+    return {(x["symbol"], x["product"]): x["qty"] for x in p.server.get("/api/positions") if x["qty"]}
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_an_exit_from_the_page(p, wide):
+    i = buy(p, "NIFTY 26000 CE", lots=2)
+    order(p, i, "SELL", product="MIS")
+    right(p, "positions") if wide else p.tab("positions")
+    row = "[...document.querySelectorAll('#view-positions %s')].find(r=>r.innerText.includes('NRML'))" % ("tr" if wide else ".wl-row")
+    btn = row + "?.querySelector('button[title^=Exit]')"
+    p.until(f"!!{btn}")
+    p.answer = False
+    p.js(f"{btn}.click()")
+    assert "last shown +130" in p.until(lambda: p.dialogs and p.dialogs[-1])
+    p.idle()
+    assert held(p) == {(i["symbol"], "NRML"): 130, (i["symbol"], "MIS"): -65}
+    p.answer = True
+    p.server.get("/test/broker", symbol=i["symbol"], side="SELL", how="refuse")
+    p.js(f"{btn}.click()"), p.toast("margin shortfall")
+    p.until(f"{btn}?.disabled===false")
+    assert held(p)[(i["symbol"], "NRML")] == 130
+    p.server.get("/test/broker")
+    p.js(f"(()=>{{const b={btn};b.click();b.click()}})()")
+    assert "SELL 130" in p.toast("Exit:")
+    p.until(lambda: held(p), {(i["symbol"], "MIS"): -65})
+    p.until(f"!!{row}&&!{btn}")  # closed: nothing left to exit
+    assert len([o for o in p.server.get("/api/orders") if o["status"] == "COMPLETE"]) == 3
+    if wide:
+        p.until("T.all('#pos-wide tr.closed').length", 1)
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_one_contract_held_in_two_products(p, wide):
+    """Both rows, and the total, follow the price."""
+    i = buy(p, "NIFTY 26000 CE", lots=2)
+    order(p, i, "SELL", product="MIS")
+    right(p, "positions") if wide else p.tab("positions")
+    p.until("document.querySelectorAll('#view-positions button[title^=Exit]').length", 2)
+    p.server.get("/test/price", name="NIFTY", p=26400)
+    shown = ("T.all('#pos-wide .book-table tr').filter(r=>/NRML|MIS/.test(r.innerText)).map(r=>[r.cells[1].innerText,r.cells[4].innerText,r.cells[5].innerText])" if wide
+             else "T.all('#pos-body .wl-row').map(r=>[r.innerText.includes('NRML')?'NRML':'MIS',r.querySelector('.ltp').innerText,r.querySelector('.chg').innerText])")
+    total = "document.querySelector('%s').innerText" % ("#pos-total" if wide else "#pos-pnl")
+
+    def same(over=300):
+        real = {x["product"]: x for x in p.server.get("/api/positions")}
+        got = {k: (num(ltp), num(pnl)) for k, ltp, pnl in p.js(shown)}
+        want = {k: (pytest.approx(x["ltp"], abs=0.011), pytest.approx(x["pnl"], abs=2)) for k, x in real.items()}
+        return real["NRML"]["ltp"] > over and got == want and num(p.js(total).replace("P&L ", "")) == pytest.approx(sum(x["pnl"] for x in real.values()), abs=2)
+    p.until(same), p.idle()
+    p.server.get("/test/price", name="NIFTY", p=26800)  # no order since: only the ticks tell
+    p.until(lambda: same(700))
+
+
+def test_the_wide_tables(p):
+    i, j = buy(p, "NIFTY 26000 CE", lots=2), buy(p, "SENSEX 85000 PE", "SELL")
+    order(p, i, "SELL", 2)
+    order(p, j, order_type="LIMIT", price=0.05)
+    order(p, i, "SELL", order_type="SL", price=1, trigger_price=2)
+    with pytest.raises(Exception):
+        order(p, i, order_type="LIMIT", price=-1)
+    right(p, "positions"), p.tab("positions")
+    r = p.until(ROWS % "pos-wide", lambda r: len(r) == 4)
+    assert j["symbol"] in r[1][0] and r[1][1:3] == ["NRML", f"-{j['lot_size']}"] and i["symbol"] in r[2][0] and r[2][2:4] == ["0", "-"] and r[3][0] == "Total"
+    done = next(x for x in p.server.get("/api/positions") if not x["qty"])
+    assert num(r[2][5]) == pytest.approx(done["pnl"], abs=0.02)
+    total = p.text("#pos-sum").replace("\n", " ").lower()
+    assert "open positions 1" in total and "closed 1" in total and "unrealised" in total
+    # what the columns menu leaves out, and is remembered
+    p.click("#pos-wide", "Show")
+    for k in ("Product", "P&L"):
+        p.js("[...document.querySelectorAll('.show-menu label')].find(l=>l.innerText.trim()===%s).querySelector('input').click()", k)
+    assert p.js(ROWS % "pos-wide")[0] == ["Instrument", "Qty", "Avg price", "LTP", "Chg", "Chg %", ""]
+    p.open(fresh=False), p.tab("positions")
+    assert p.until(ROWS % "pos-wide", lambda r: len(r) == 4)[0] == ["Instrument", "Qty", "Avg price", "LTP", "Chg", "Chg %", ""]
+    # orders: open ones first, each cancelled on its own
+    right(p, "orders"), p.tab("orders")
+    r = p.until(ROWS % "ord-wide", lambda r: len(r) == 7)
+    assert {x[2].split("\n")[0].replace("BFO", "").replace("NFO", ""): (x[1], x[5], x[6], x[8]) for x in r[1:3]} == {j["symbol"]: ("BUY", "0.05", "-", "LIMIT"), i["symbol"]: ("SELL", "1.00", "2.00", "SL")}
+    assert "open 2" in p.text("#ord-wide .hold-sum").replace("\n", " ").lower()
+    p.js("T.all('#ord-wide tr').find(r=>r.innerText.includes(%s)).querySelector('button[title=\"Cancel order\"]').click()", j["symbol"]), p.toast("Order cancelled")
+    p.until(lambda: p.text("#ord-wide .hold-sum").replace("\n", " ").lower(), lambda t: "open 1" in t and "cancelled 1" in t)
+    # the paper desk emptied, asked first
+    p.tab("positions")
+    p.answer = False
+    p.click("#pos-wide", "Reset paper")
+    p.idle()
+    assert p.server.get("/api/orders") and "Clear all" in p.dialogs[-1]
+    p.answer = True
+    p.click("#pos-wide", "Reset paper")
+    p.until("document.getElementById('pos-wide').innerText.includes('No positions')")
+    assert not p.server.get("/api/orders") and not p.server.get("/api/positions")
+
+
+def test_the_buttons_of_a_position_and_an_order(p):
+    i = buy(p, "NIFTY 26000 PE", "SELL", 2)
+    order(p, i, order_type="LIMIT", price=0.05, product="MIS")
+    p.tab("positions")
+    on = lambda view, title: p.until("!!document.querySelector('#view-%s .wl-row button[title=\"%s\"]')" % (view, title)) and p.js("document.querySelector('#view-%s .wl-row button[title=\"%s\"]').click()" % (view, title))
+    on("positions", "Buy")
+    t = p.until(TICKET, lambda t: t and t["price"])
+    assert "BUY 1 lot(s)" in t["text"] and p.js("[...document.querySelectorAll('.modal select')].map(s=>s.value)")[0] == "NRML"
+    p.key("Escape")
+    on("positions", "Add to basket")
+    p.until("T.all('.modal').length"), p.click(".modal", "New basket"), p.toast("Added to basket")
+    it, = p.server.get("/api/baskets")[0]["items"]
+    assert (it["side"], it["qty"], it["product"], it["order_type"]) == ("SELL", 130, "NRML", "LIMIT") and it["price"] > 1
+    p.tab("orders")
+    on("orders", "Add to basket")
+    p.until("T.all('.modal').length"), p.js("T.all('.modal .bk-pick button')[0].click()"), p.toast("(2 order(s))")
+    it = p.server.get("/api/baskets")[0]["items"][1]
+    assert (it["side"], it["qty"], it["product"], it["order_type"], it["price"]) == ("BUY", 65, "MIS", "LIMIT", 0.05)
+    p.tab("positions")
+    on("positions", "Add to algo")
+    a = Panel(p)
+    assert "held -130" in a.row(0, lambda r: "held" in r["status"])["status"]
+
+
+def test_the_other_side_in_the_ticket(p):
+    t = ticket(p, "NIFTY 26000 CE")
+    p.click(".modal", "Switch to SELL")
+    assert "SELL 1 lot(s)" in p.js(TICKET)["text"]
+    p.set(".modal input", "3")
+    p.server.get("/test/broker", symbol="NIFTY26122926000CE", side="SELL", how="refuse")
+    p.click(".modal .mf", "SELL 3 lot(s)")
+    p.until(TICKET, lambda x: "margin shortfall" in x["err"])  # stays open, nothing lost
+    assert p.js(TICKET)["lots"] == "3" and not held(p)
+    p.server.get("/test/broker")
+    p.click(".modal .mf", "SELL 3 lot(s)"), p.toast("placed")
+    assert held(p) == {("NIFTY26122926000CE", "NRML"): -195}
+    # a price of one's own stays while the LTP moves; emptied, it is refused
+    ticket(p, "NIFTY 26000 CE"), p.set(".modal input", "1.05", 1)
+    p.server.get("/test/price", name="NIFTY", p=26300)
+    p.until(TICKET, lambda x: x["ltp"] != t["ltp"] and x["price"] == "1.05")
+    p.set(".modal input", "", 1), p.click(".modal .mf", "BUY")
+    p.until(TICKET, lambda x: x["err"])
+    p.set(".modal input", "1.07", 1), p.click(".modal .mf", "BUY")
+    p.until(TICKET, lambda x: "multiple of 0.05" in x["err"])
+    assert held(p) == {("NIFTY26122926000CE", "NRML"): -195}
+
+
+# ------------------------------------------------------------------ Strategy Builder
+class Strategy:
+    def __init__(self, p):
+        self.p = p
+        p.tab("strategy"), p.until("document.getElementById('st-expiry').options.length>3")
+
+    def btn(self, name):
+        self.p.click(f"#st-{name}")
+
+    def rows(self):
+        return self.p.js("""[...document.querySelectorAll('#st-legs tr[data-id]')].map(r=>{const s=[...r.querySelectorAll('select')],i=[...r.querySelectorAll('input')];
+          return {on:i[0].checked,side:r.querySelector('.pill').innerText,kind:s[0].value,expiry:s[1]?.value??null,strike:s[2]?Number(s[2].value):null,lots:i[1].value,entry:Number(i[2].value),
+            bad:i[1].classList.contains('bad'),ltp:r.querySelector('.ltp').innerText,pnl:r.querySelector('.pnl').innerText,iv:i[3]?.value??null,
+            g:['delta','gamma','theta','vega'].map(k=>r.querySelector('.g-'+k)?.innerText??null)}})""")
+
+    def legs(self):
+        return [(r["side"], r["kind"], r["strike"], int(r["lots"])) for r in self.rows()]
+
+    def set(self, i, what, v):
+        n = {"kind": "select')[0]", "expiry": "select')[1]", "strike": "select')[2]", "on": "input')[0]", "lots": "input')[1]", "entry": "input')[2]", "iv": "input')[3]"}[what]
+        self.p.js("T.set(document.querySelectorAll('#st-legs tr[data-id]')[%d].querySelectorAll('%s,%s)" % (i, n, browser.json.dumps(v)))
+        self.p.idle()
+
+    def act(self, i, title):
+        self.p.js("document.querySelectorAll('#st-legs tr[data-id]')[%s].querySelector('button[title^=\"'+%s+'\"]').click()", i, title)
+
+    def template(self, name, n=None):
+        self.p.click("#st-templates", name)
+        if n:
+            self.p.until(lambda: len(self.rows()), n)
+        self.p.idle()
+        return self
+
+    def cards(self, box="summary"):
+        c = self.p.js("Object.fromEntries([...document.querySelectorAll('#st-%s .k')].map(k=>[k.innerText,k.nextElementSibling.innerText]))" % box)
+        return {k.lower(): v for k, v in c.items()}
+
+    def chain(self, expiry=None, name="NIFTY"):
+        return self.p.server.get("/api/optionchain", underlying=name, strikes=40, **({"expiry": expiry} if expiry else {}))
+
+
+@pytest.fixture
+def st(p):
+    return Strategy(p)
+
+
+SHAPES = {  # side, kind, strikes from ATM, lots
+    "Long Call": "B CE 0", "Long Put": "B PE 0", "Bull Call Spread": "B CE 0,S CE 2", "Bear Put Spread": "B PE 0,S PE -2", "Bull Put Spread": "S PE 0,B PE -2",
+    "Bear Call Spread": "S CE 0,B CE 2", "Long Straddle": "B CE 0,B PE 0", "Short Straddle": "S CE 0,S PE 0", "Long Strangle": "B CE 3,B PE -3", "Short Strangle": "S CE 3,S PE -3",
+    "Iron Condor": "S CE 3,B CE 6,S PE -3,B PE -6", "Iron Butterfly": "S CE 0,S PE 0,B CE 5,B PE -5", "Call Ratio Spread": "B CE 0,S CE 3 2", "Jade Lizard": "S PE -3,S CE 3,B CE 6"}
+
+
+def test_every_template_and_its_figures(p, st):
+    """Premium, max profit and loss, breakevens, probability and Greeks against sums done here."""
+    import math
+
+    from backend.greeks import greeks
+    c = st.chain()
+    ks, lot, spot = [r["strike"] for r in c["rows"]], c["lot_size"], c["spot"]
+    row = {r["strike"]: r for r in c["rows"]}
+    assert p.js("T.all('#st-templates button').map(b=>b.innerText)") == list(SHAPES)
+    for name, shape in SHAPES.items():
+        legs = []
+        for x in shape.split(","):
+            side, kind, off, *lots = x.split()
+            k = ks[ks.index(c["atm"]) + int(off)]
+            legs.append((side, kind, k, int(lots[0]) if lots else 1))
+        st.template(name, len(legs))
+        p.until(st.legs, legs)
+        prem = [r["entry"] for r in st.rows()]
+        assert prem == pytest.approx([row[k][kind.lower()]["ltp"] for _, kind, k, _ in legs], abs=0.3), name  # time passes
+        cost = [(1 if s == "B" else -1) * n * lot for s, _, _, n in legs]
+        pay = lambda S: sum(q * (max(S - k if kind == "CE" else k - S, 0) - e) for q, e, (_, kind, k, _) in zip(cost, prem, legs))
+        ends = [0.0, *sorted(k for _, _, k, _ in legs), 3 * spot]
+        up = sum(q for q, (_, kind, _, _) in zip(cost, legs) if kind == "CE")  # the slope past the last strike
+        s, vals = st.cards(), [pay(x) for x in ends]
+        net = -sum(q * e for q, e in zip(cost, prem))
+        assert num(s["net credit" if net >= 0 else "net debit"]) == pytest.approx(abs(net), abs=0.01), name
+        assert s["max profit"] == "Unlimited" if up > 0 else num(s["max profit"]) == pytest.approx(max(vals), abs=0.01), name
+        assert s["max loss"] == "Unlimited" if up < 0 else num(s["max loss"]) == pytest.approx(min(vals), abs=0.01), name
+        bes = [a + (b - a) * -pay(a) / (pay(b) - pay(a)) for a, b in zip(ends, ends[1:]) if (pay(a) < 0) != (pay(b) < 0)]
+        assert [float(x) for x in s["breakeven(s)"].split(" / ")] == pytest.approx(bes, abs=0.011), name
+        sd, t = c["atm_iv"] / 100, c["years"]
+        z = lambda x: 0.0 if x <= 0 else 0.5 * (1 + math.erf((math.log(x / spot) - (c["carry"] - sd * sd / 2) * t) / sd / math.sqrt(t) / math.sqrt(2)))
+        cuts = [0.0, *bes, math.inf]
+        won = sum((1 if b == math.inf else z(b)) - z(a) for a, b in zip(cuts, cuts[1:]) if pay((a + min(b, a + 200 if a else b)) / 2) > 0)
+        assert num(s["prob. of profit"]) == pytest.approx(100 * won, abs=0.03), name
+        g = {"delta": 0.0, "gamma": 0.0, "vega": 0.0}
+        f = math.exp((c["carry"] - c["rate"]) * t)
+        for q, (_, kind, k, _) in zip(cost, legs):
+            x = greeks(spot * f, k, t, c["rate"], row[k][kind.lower()]["iv"] / 100, kind == "CE")
+            g["delta"] += q * x["delta"] * f
+            g["gamma"] += q * x["gamma"] * f * f
+            g["vega"] += q * x["vega"]
+        got = st.cards("greeks")
+        assert num(got["delta"]) == pytest.approx(g["delta"], abs=0.3) and num(got["gamma"]) == pytest.approx(g["gamma"], abs=0.01) and num(got["vega / 1%"]) == pytest.approx(g["vega"], rel=0.01, abs=2), name
+        assert abs(num(s["p&l at entry"])) < 100, name
+
+
+def test_the_builders_orders(p, st):
+    st.template("Iron Condor", 4)
+    c = st.chain()
+    want = [("SELL", "CE"), ("BUY", "CE"), ("SELL", "PE"), ("BUY", "PE")]
+    p.answer = False
+    st.btn("place")
+    said = p.until(lambda: p.dialogs and p.dialogs[-1])
+    assert "Place 4 order(s)?" in said and said.count("LMT") == 4 and "Hedges go first" in said
+    p.idle()
+    assert not p.server.get("/api/orders")
+    p.answer = True
+    p.js("(()=>{const b=document.getElementById('st-place');b.click();b.click()})()"), p.toast("all filled")
+    o = p.server.get("/api/orders")
+    assert sorted((x["side"], x["symbol"][-2:]) for x in o) == sorted(want) and {(x["qty"], x["order_type"], x["product"]) for x in o} == {(c["lot_size"], "LIMIT", "NRML")}
+    assert [x["side"] for x in reversed(o)] == ["BUY", "BUY", "SELL", "SELL"]
+    # a refused sell: the hedges are taken back
+    p.server.post("/api/paper/reset")
+    sell = next(x["symbol"] for x in o if x["side"] == "SELL")
+    p.server.get("/test/broker", symbol=sell, side="SELL", how="refuse")
+    st.btn("place")
+    p.until(lambda: next((d for d in p.dialogs if "taken back" in d), None), seconds=25)
+    assert not held(p)
+
+
+def test_how_the_builder_prices_an_order(p, st):
+    st.template("Long Call", 1)
+    ltp = st.rows()[0]["entry"]
+    p.server.get("/test/price", name="NIFTY", p=26300)
+    now = num(p.until(lambda: st.rows()[0]["ltp"], lambda v: num(v) != ltp))
+    assert st.rows()[0]["entry"] == ltp and st.cards()["p&l at entry"].startswith("+")
+    last = lambda: p.server.get("/api/orders")[0] if p.server.get("/api/orders") else {}
+    st.set(0, "lots", "2"), st.btn("place"), p.toast("all filled")
+    assert (last()["order_type"], last()["qty"]) == ("LIMIT", 130) and last()["price"] == pytest.approx(now, abs=0.2)
+    p.server.post("/api/paper/reset")
+    p.set("#st-otype", "LIMIT"), st.set(0, "entry", "12.37"), st.btn("place"), p.toast("not filled yet")
+    assert last()["price"] == 12.35 and "Entry 12.37 put on the tick" in p.dialogs[-1]  # a buy: down
+    p.server.post("/api/paper/reset")
+    p.js("document.querySelector('#st-legs .pill').click()"), st.act(0, "Place this leg"), p.toast("Placed SELL")
+    assert last()["price"] == 12.4 and last()["side"] == "SELL" and last()["qty"] == 130
+    p.server.post("/api/paper/reset")
+    p.set("#st-otype", "MARKET"), p.set("#st-product", "MIS"), st.act(0, "Place this leg"), p.toast("Placed SELL")
+    assert (last()["order_type"], last()["product"], last()["status"]) == ("MARKET", "MIS", "COMPLETE") and "@ MKT" in p.dialogs[-1]
+    # refused before anything is asked
+    p.server.post("/api/paper/reset")
+    n = len(p.dialogs)
+    for v in ("1.5", "0", "-1", ""):
+        st.set(0, "lots", v)
+        assert st.rows()[0]["bad"], v
+        st.btn("place"), p.toast("lots must be a whole number"), st.act(0, "Place this leg"), p.toast("lots must be a whole number")
+        st.btn("save-basket"), p.toast("lots must be a whole number")
+    st.set(0, "lots", "1"), p.set("#st-otype", "LIMIT"), st.set(0, "entry", "0"), st.btn("place"), p.toast("Entry is empty or 0")
+    st.btn("clear"), st.btn("place"), p.toast("No legs to place"), st.btn("save-basket"), p.toast("No legs to save")
+    st.btn("save"), p.toast("No legs to save"), st.btn("shift-up"), p.toast("No open option legs")
+    assert len(p.dialogs) == n and not p.server.get("/api/orders") and not p.server.get("/api/baskets")
+
+
+def test_expiries_of_different_lot_sizes(p, st):
+    """Each leg goes in lots of its own contract, whichever expiry is selected."""
+    near, far = p.js("(o=>[o[0].value,o[o.length-1].value])(document.getElementById('st-expiry').options)")
+    st.template("Long Call", 1)
+    p.set("#st-expiry", far), p.idle(), st.btn("add-pe"), p.until(lambda: len(st.rows()), 2)
+    assert [r["expiry"] for r in st.rows()] == [near, far] and p.text("#st-lot") == "75"
+    prices = [r["entry"] for r in st.rows()]
+    assert num(st.cards()["net debit"]) == pytest.approx(65 * prices[0] + 75 * prices[1], abs=0.01)
+    st.btn("place"), p.toast("all filled")
+    assert sorted((o["symbol"][-2:], o["qty"]) for o in p.server.get("/api/orders")) == [("CE", 65), ("PE", 75)]
+    # as saved and taken up again, and from the positions
+    p.answer = "calendar"
+    st.btn("save"), p.toast("Saved")
+    assert [x["lot_size"] for x in p.server.get("/api/strategies")[0]["legs"]] == [65, 75]
+    p.answer = True
+    p.set("#st-expiry", near), p.idle(), st.btn("clear"), st.btn("positions")
+    p.until(lambda: len(st.rows()), 2)
+    assert num(st.cards()["net debit"]) == pytest.approx(65 * prices[0] + 75 * prices[1], abs=1)
+    st.btn("save-basket"), p.until("T.all('.modal').length"), p.click(".modal", "New basket"), p.toast("Added to basket")
+    assert sorted(x["qty"] for x in p.server.get("/api/baskets")[0]["items"]) == [65, 75]
+    # the far future too
+    st.btn("clear"), p.set("#st-expiry", far), p.idle(), st.btn("add-fut"), p.until(lambda: len(st.rows()), 1)
+    p.set("#st-otype", "MARKET"), p.server.post("/api/paper/reset"), st.btn("place"), p.toast("filled")
+    o, = p.server.get("/api/orders")
+    i = p.server.get(f"/api/instrument/{o['token']}")
+    assert i["kind"] == "FUT" and o["qty"] == i["lot_size"]
+
+
+def test_a_leg_changed(p, st):
+    st.template("Long Straddle", 2)
+    c = st.chain()
+    ks, atm = [r["strike"] for r in c["rows"]], c["atm"]
+    up = ks[ks.index(atm) + 1]
+    st.set(0, "strike", f"{up:g}")
+    ltp = next(r for r in c["rows"] if r["strike"] == up)["ce"]["ltp"]
+    assert p.until(st.legs, [("B", "CE", up, 1), ("B", "PE", atm, 1)]) and st.rows()[0]["entry"] == pytest.approx(ltp, abs=0.3)
+    st.set(0, "kind", "PE")
+    p.until(st.legs, [("B", "PE", up, 1), ("B", "PE", atm, 1)])
+    st.btn("shift-up")
+    p.until(st.legs, [("B", "PE", ks[ks.index(atm) + 2], 1), ("B", "PE", up, 1)])
+    st.btn("shift-dn"), p.until(st.legs, [("B", "PE", up, 1), ("B", "PE", atm, 1)])
+    st.set(0, "strike", f"{ks[0]:g}"), p.until(lambda: st.legs()[0][2], ks[0])
+    st.btn("shift-dn"), p.toast("no strike below")
+    assert st.legs()[1][2] == atm  # none of them moved
+    second = p.js("document.getElementById('st-expiry').options[1].value")
+    st.set(1, "expiry", second)
+    p.until(lambda: st.rows()[1]["expiry"], second)
+    st.set(1, "kind", "FUT")
+    p.until(lambda: st.rows()[1]["kind"], "FUT")
+    st.act(0, "Remove")
+    p.until(lambda: len(st.rows()), 1)
+    # a future moves one for one, and has no strike to shift
+    st.btn("shift-up"), p.toast("No open option legs")
+    s = st.cards()
+    assert s["max profit"] == "Unlimited" and num(st.cards("greeks")["delta"]) == pytest.approx(c["lot_size"], rel=0.01)
+    # ticked off: not counted, not sent
+    p.js("document.querySelector('#st-legs tr[data-id] input').click()")
+    p.until("document.getElementById('st-summary').innerText.includes('Add legs')")
+    st.btn("place"), p.toast("No legs to place")
+
+
+def test_what_if_iv_and_leg_greeks(p, st):
+    st.template("Long Call", 1), st.btn("leggreeks")
+    was, vega = st.cards("greeks"), num(st.cards("greeks")["vega / 1%"])
+    r = st.rows()[0]
+    assert (num(r["g"][0]), num(r["g"][3])) == pytest.approx((num(was["delta"]), vega), abs=0.5)
+    st.set(0, "iv", "60")
+    assert num(st.cards("greeks")["gamma"]) < num(was["gamma"]) / 2
+    p.server.get("/test/price", name="NIFTY", p=26160)
+    p.until(lambda: st.rows()[0]["ltp"], lambda v: v != r["ltp"])
+    assert st.rows()[0]["iv"] == "60"  # kept when prices move
+    st.set(0, "iv", "")
+    assert num(st.cards("greeks")["gamma"]) == pytest.approx(num(was["gamma"]), rel=0.1)
+
+
+def test_a_leg_closed_and_reopened(p, st):
+    st.template("Short Straddle", 2)
+    e = [r["entry"] for r in st.rows()]
+    for bad in ("x", "", "-1"):
+        p.answer = bad or " "
+        st.act(0, "Close at"), p.toast("Exit price must be a number")
+    p.answer = False
+    st.act(0, "Close at")
+    assert "exit" not in st.rows()[0]["ltp"]
+    p.answer = str(e[0] - 10)
+    st.act(0, "Close at"), p.until(lambda: st.rows()[0]["ltp"], lambda v: v.startswith("exit"))
+    assert num(st.cards()["booked (closed legs)"]) == pytest.approx(650, abs=0.01) and num(st.cards()["net credit"]) == pytest.approx(65 * e[1], abs=0.01)
+    p.answer = True
+    st.btn("place"), p.toast("all filled")
+    assert [o["symbol"][-2:] for o in p.server.get("/api/orders")] == ["PE"]  # a closed leg is not sent
+    p.answer = str(e[1] + 1)
+    st.act(1, "Close at"), p.until(st.cards, lambda c: "booked (all legs closed)" in c)
+    assert num(st.cards()["booked (all legs closed)"]) == pytest.approx(650 - 65, abs=0.01)
+    st.act(0, "Reopen"), p.until(st.cards, lambda c: "net credit" in c)
+
+
+def test_saved_strategies(p, st):
+    st.template("Bull Call Spread", 2)
+    p.answer = False
+    st.btn("save"), p.idle()
+    assert not p.server.get("/api/strategies")
+    p.answer = "one"
+    st.btn("save"), p.toast('Saved "one"')
+    legs = st.legs()
+    st.set(0, "lots", "3"), st.btn("save"), p.toast('Saved "one"')  # the same name: over it
+    s, = p.server.get("/api/strategies")
+    assert [x["lots"] for x in s["legs"]] == [3, 1] and all(x["mark"] for x in s["legs"])
+    p.answer = "two"
+    st.set(0, "lots", "1"), st.btn("save"), p.toast('Saved "two"')  # another name: another
+    assert [x["name"] for x in p.server.get("/api/strategies")] == ["one", "two"]
+    p.server.get("/test/price", name="NIFTY", p=26300)
+    p.until(lambda: st.cards().get("since saved", "+0"), lambda v: num(v) > 100)
+    # taken up again after a restart, at the entries saved
+    p.open(fresh=False)
+    st2 = Strategy(p)
+    p.set("#st-saved", s["id"]), p.until(lambda: st2.legs(), [(*legs[0][:3], 3), legs[1]])
+    assert [r["entry"] for r in st2.rows()] == [x["entry"] for x in s["legs"]]
+    p.answer = False
+    p.set("#st-saved", "two · NIFTY")
+    assert "Replace the current legs" in p.dialogs[-1] and p.js("document.getElementById('st-saved').value") == s["id"] and st2.legs()[0][3] == 3
+    # beside each other
+    st2.btn("compare"), p.until("T.all('.cmp-table th').length", 4)
+    t = {r[0]: r[1:] for r in p.until(lambda: p.js("T.all('.cmp-table tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))"), lambda t: "…" not in t[-1])}
+    assert t["Max profit"][0] == t["Max profit"][1] != t["Max profit"][2] and t["Margin"] == ["-"] * 3
+    p.click(".modal.cmp", "Close")
+    # and their P&L
+    st2.btn("portfolio"), p.until("T.all('.modal tr').length", 4)
+    r = p.until("T.all('.modal tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))", lambda r: "…" not in r[1])
+    real = p.server.get("/api/strategies/pnl")
+    assert [num(x[5]) for x in r[1:3]] == pytest.approx([v["pnl"] for v in real.values()], abs=1) and num(r[3][2]) == pytest.approx(sum(v["pnl"] for v in real.values()), abs=2)
+    p.click(".modal", "Close")
+    st2.btn("del"), p.idle()
+    assert len(p.server.get("/api/strategies")) == 2
+    p.answer = True
+    st2.btn("del"), p.until(lambda: [x["name"] for x in p.server.get("/api/strategies")], ["two"])
+    p.until("document.getElementById('st-saved').value", "")
+    st2.btn("del"), p.toast("Pick a saved strategy")
+
+
+def test_another_underlying(p, st):
+    st.template("Long Call", 1)
+    p.answer = False
+    p.set("#st-underlying", "BANKEX")
+    assert p.js("document.getElementById('st-underlying').value") == "NIFTY" and len(st.rows()) == 1
+    p.answer = True
+    # changed again at once, with legs asked for in between: only the last one's contracts are there
+    p.set("#st-underlying", "BANKEX"), p.click("#st-templates", "Long Straddle"), p.set("#st-underlying", "SENSEX"), p.idle()
+    st.template("Long Straddle", 2)
+    c = st.chain(name="SENSEX")
+    assert [x[2] for x in st.legs()] == [c["atm"]] * 2 and p.text("#st-lot") == str(c["lot_size"])
+    st.btn("place"), p.toast("all filled")
+    assert all(o["symbol"].startswith("SENSEX") for o in p.server.get("/api/orders"))
+    # a commodity: rupees per point
+    p.set("#st-underlying", "CRUDEOIL"), p.idle(), st.template("Long Call", 1)
+    c = st.chain(name="CRUDEOIL")
+    r = st.rows()[0]
+    assert num(st.cards()["max loss"]) == pytest.approx(-r["entry"] * c["lot_size"] * c["multiplier"], abs=0.02)
+
+
+def test_a_chain_that_comes_late(p, st):
+    """The old underlying's chain, answered after the change, is not taken for the new one's."""
+    p.js("""(()=>{const f=window.fetch;window.fetch=async(u,...a)=>{if(String(u).includes('underlying=NIFTY&')&&String(u).includes('expiry='))await new Promise(r=>setTimeout(r,1500));return f(u,...a)}})()""")
+    second = p.js("document.getElementById('st-expiry').options[2].value")
+    p.set("#st-expiry", second), p.click("#st-add-ce"), p.set("#st-underlying", "BANKEX")
+    p.toast("NIFTY was changed to BANKEX")
+    p.idle()
+    assert not st.rows() and p.text("#st-lot") == str(st.chain(name="BANKEX")["lot_size"])
+    st.btn("add-ce"), p.until(lambda: len(st.rows()), 1)
+    st.act(0, "Place this leg"), p.toast("Placed")
+    assert p.server.get("/api/orders")[0]["symbol"].startswith("BANKEX")
+
+
+def test_legs_from_the_positions_and_the_chain(p, st):
+    st.btn("positions"), p.toast("No open F&O positions")
+    i, j = buy(p, "NIFTY 26000 CE", "SELL", 3), buy(p, "SENSEX 85000 PE")
+    r = next(x for x in p.server.get("/api/search", q="RELIANCE", options="true") if x["kind"] == "EQ")
+    p.server.post("/api/orders", {"token": r["token"], "side": "BUY", "qty": 5, "order_type": "MARKET", "product": "CNC", "price": 0, "trigger_price": 0})
+    st.btn("positions"), p.until("T.all('.modal .bk-pick button').length", 2)
+    p.click(".modal", "SENSEX")
+    assert p.until(st.legs, lambda x: x) == [("B", "PE", 85000, 1)] and p.js("document.getElementById('st-underlying').value") == "SENSEX"
+    st.btn("positions"), p.click(".modal", "NIFTY") if p.until("T.all('.modal .bk-pick button').length", 2) else None
+    assert p.until(st.legs, lambda x: x and x[0][0] == "S") == [("S", "CE", 26000, 3)]
+    st.btn("positions"), p.until("T.all('.modal').length"), p.click(".modal", "Cancel")
+    p.tab("chain"), p.until("T.all('.chain td.strike').length>10")
+
+
+def test_the_payoff_views(p, st):
+    st.template("Bull Call Spread", 2)
+    c = st.chain()
+    lit = "(()=>{const c=document.getElementById('payoff'),d=c.getContext('2d').getImageData(0,0,c.width,c.height).data;let n=0;for(let i=3;i<d.length;i+=4)n+=d[i]>0;return n})()"
+    assert p.js(lit) > 1000
+    move = "(()=>{const c=document.getElementById('payoff'),r=c.getBoundingClientRect();c.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+r.width/2,clientY:r.top+50,bubbles:true}));return document.getElementById('payoff-tip').innerText})()"
+    assert "Expiry" in p.js(move)
+    p.click("#st-views", "Table")
+    r = p.until(ROWS % "st-ptable", lambda r: len(r) > 10)
+    a, b = st.rows()
+    for row in r[1:]:
+        S = float(row[0])
+        want = 65 * (max(S - a["strike"], 0) - a["entry"] - max(S - b["strike"], 0) + b["entry"])
+        assert num(row[4]) == pytest.approx(want, abs=0.02), S
+    n = len(r)
+    p.set("#st-range", "12", 0), p.until("T.all('#st-ptable tr').length", lambda k: k > 1.5 * n)
+    # on the last day the target is the expiry's evening before; more IV is worth more to a buyer
+    st.template("Long Straddle", 2)
+    at = lambda: num(p.js("document.querySelector('#st-ptable tr.at').cells[3].innerText"))
+    was = at()
+    p.set("#st-ivshift", "50"), p.until(at, lambda v: v > was + 100)
+    p.set("#st-ivshift", "0"), p.set("#st-days", "1"), p.until(at, lambda v: v < was - 100)
+    p.click("#st-views", "Premium"), p.idle(), p.until(lit, lambda n: n > 1000)
+    p.until(move, lambda t: "Premium" in t)
+    st.btn("clear"), p.click("#st-views", "Table")
+    assert "No legs" in p.until(lambda: p.text("#st-ptable"))
+
+
+# ------------------------------------------------------------------ watchlists
+class Watch:
+    def __init__(self, p):
+        self.p = p
+        p.tab("watchlist"), p.until("T.all('.wl-row').length")
+
+    def lists(self):
+        return self.p.js("T.all('#wl-tabs .tab').map(t=>t.innerText)")
+
+    def names(self):
+        return self.p.js("T.all('#wl-body .wl-row .sym').map(r=>r.innerText)")
+
+    def values(self, sel=".ltp"):
+        return [num(x) if x not in ("-", "") else None for x in self.p.js("T.all('#wl-body .wl-row').map(r=>r.querySelector(%s).innerText.split(' ')[0])", sel)]
+
+    def new(self, name):
+        self.p.answer = name
+        self.p.click("#wl-tabs .tab.add")
+        self.p.until("document.querySelector('#wl-tabs .active').innerText", name.strip())
+        self.p.answer = True
+
+    def add(self, text, *keys):
+        self.p.focus("#search"), self.p.js("document.getElementById('search').value=''"), self.p.type(text)
+        self.p.key(*(keys or ("Enter",)))
+
+
+@pytest.fixture
+def wl(p):
+    return Watch(p)
+
+
+def test_a_watchlist_of_ones_own(p, wl):
+    first = wl.lists()
+    p.answer = False
+    p.click("#wl-tabs .tab.add"), p.idle()
+    assert wl.lists() == first
+    wl.new("Mine")
+    assert "Empty" in p.text("#wl-body")
+    wl.add("RELIANCE"), p.toast("Added RELIANCE")
+    wl.add("NIFTY 26000 CE"), p.toast("26000 CE")
+    wl.add("NIFTY 26000 PE"), p.toast("26000 PE")
+    wl.add("INFY"), p.toast("Added INFY")
+    p.until(lambda: len(wl.names()), 4)
+    wl.add("INFY"), p.idle()  # twice: once
+    assert len(wl.names()) == 4
+    p.key("Escape")
+    p.until("document.getElementById('search-results').classList.contains('hidden')")
+    p.open(fresh=False)  # the list chosen is remembered, and what is in it
+    wl2 = Watch(p)
+    assert len(p.until(wl2.names, lambda n: len(n) == 4)) == 4 and p.js("document.querySelector('#wl-tabs .active').innerText") == "Mine"
+    p.js("[...document.querySelectorAll('#wl-body .wl-row')].find(r=>r.innerText.includes('RELIANCE')).querySelector('button[title=Remove]').click()")
+    p.until(lambda: len(wl2.names()), 3)
+    p.answer = "Yours"
+    p.click("#wl-tools", "Rename"), p.until(wl2.lists, lambda x: "Yours" in x and "Mine" not in x)
+    p.answer = False
+    p.click("#wl-tools", "Delete"), p.idle()
+    assert "Yours" in wl2.lists()
+    p.answer = True
+    p.click("#wl-tools", "Delete"), p.until(wl2.lists, lambda x: "Yours" not in x)
+    assert [w["name"] for w in p.server.get("/api/watchlists")] == [x for x in wl2.lists() if x not in ("F&O", "+")]
+
+
+def test_a_watchlist_sorted(p, wl):
+    wl.new("Sorted")
+    for q in ("RELIANCE", "INFY", "NIFTY 26000 CE", "TCS"):
+        wl.add(q), p.toast("Added")
+    own = p.until(wl.names, lambda n: len(n) == 4)
+    p.until(lambda: None not in wl.values())
+    p.click("#wl-tools", "Sort")
+    pick = lambda text: p.click(".show-menu", text)
+    pick("Name"), p.until(wl.names, sorted(own))
+    pick("Name"), p.until(wl.names, sorted(own, reverse=True))
+    pick("LTP"), p.until(wl.values, sorted(wl.values(), reverse=True))
+    pick("LTP"), p.until(wl.values, sorted(wl.values()))
+    pick("Change %")
+    chg = lambda: p.js("T.all('#wl-body .chg').map(c=>Number(c.innerText.match(/([-+][\\d.]+)%/)[1]))")
+    p.until(chg, lambda v: v == sorted(v, reverse=True))
+    pick("Expiry"), p.until(lambda: "26000" in wl.names()[0])  # no expiry: last
+    pick("Expiry"), p.until(lambda: "26000" in wl.names()[0])  # either way round
+    pick("LTP"), p.key("Escape")
+    p.server.get("/test/price", name="INFY", p=9999)
+    p.until(lambda: wl.names()[0], "INFY")  # the order follows the prices
+    p.open(fresh=False)
+    p.until(Watch(p).names, lambda n: len(n) == 4 and n[0] == "INFY")
+    p.click("#wl-tools", "Sort"), pick("Order added"), p.until(wl.names, own)
+
+
+def test_what_a_watchlist_row_shows(p, wl):
+    wl.new("Shown"), wl.add("NIFTY FUT"), p.toast("Added")
+    p.until(lambda: None not in wl.values())
+    p.click("#wl-tools", "Show")
+    tick = lambda label: p.js("[...document.querySelectorAll('.show-menu label')].find(l=>l.innerText.trim()===%s).querySelector('input').click()", label)
+    for k in ("Open, high, low", "Previous close", "Volume", "Open interest", "Bid / ask", "Direction arrow"):
+        tick(k)
+    p.until("T.all('#wl-body .extra').length")
+    e = p.text("#wl-body .extra")
+    assert all(x in e for x in ("O ", " H ", " L ", "C ", "Vol", "OI", " / ")) and any(a in p.text("#wl-body .chg") for a in "▲▼")
+    tick("Change"), tick("Change %"), tick("Direction arrow")
+    p.until(lambda: p.text("#wl-body .chg"), "")
+    tick("Change"), p.set(".show-menu select", "open")
+    q = p.server.get("/api/search", q="NIFTY FUT")[0]["token"]
+    t = p.server.get("/api/quotes", tokens=q)
+    t = t[0] if isinstance(t, list) else next(iter(t.values()))
+    assert num(p.until(lambda: p.text("#wl-body .chg"))) == pytest.approx(t["ltp"] - t["open"], abs=0.02)
+
+
+def test_the_fno_list(p, wl):
+    p.click("#wl-tabs", "F&O")
+    p.until(wl.names, lambda n: len(n) > 20)
+    p.set("#wl-tools input", "nifty")
+    assert p.until(wl.names, lambda n: n and all("NIFTY" in x for x in n))
+    sub = p.until(lambda: p.text("#wl-body .wl-row .sub"), lambda t: "FUT -" not in t)
+    assert "FUT " in sub and "lot" in sub
+    p.js("document.querySelector('#wl-body .wl-row button[title^=\"Sell \"]').click()")
+    t = p.until(TICKET, lambda t: t and t["price"])
+    assert "SELL 1 lot(s)" in t["text"] and "FUT" in t["text"]
+    p.key("Escape")
+    wl.add("RELIANCE"), p.toast("Pick one of your watchlists first")
+    p.answer = "1"
+    p.js("document.querySelector('#wl-body .wl-row button[title=\"Add to watchlist\"]').click()"), p.toast("Added to")
+    p.set("#wl-tools input", "zzz")
+    assert "No match" in p.text("#wl-body")
+
+
+def test_the_buttons_of_a_search_result(p, wl):
+    hit = "[...document.querySelectorAll('#search-results .res')].find(r=>r.innerText.includes('26000 CE'))"
+    down = "%s.querySelector('%s').dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))"
+
+    def find():
+        p.js("document.getElementById('search').value=''"), p.focus("#search"), p.type("NIFTY 26000 CE")
+        p.until(f"!!{hit}")
+    find(), p.js(down % (hit, ".act.b"))
+    assert "BUY 1 lot(s)" in p.until(TICKET, lambda t: t and t["price"])["text"]
+    p.key("Escape")
+    find(), p.js(down % (hit, "[title=\"Add to basket\"]"))
+    p.until("T.all('.modal').length"), p.click(".modal", "New basket"), p.toast("Added to basket")
+    it, = p.server.get("/api/baskets")[0]["items"]
+    assert it["instrument"]["symbol"] == "NIFTY26122926000CE" and it["price"] > 0
+    find(), p.js(down % (hit, "[title=\"Add to algo\"]"))
+    assert Panel(p).row(0)["sym"] == "NIFTY26122926000CE"
+    find(), p.js(hit + ".dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true}))")
+    p.tab("chart"), p.until(lambda: "26000" in p.text("#view-chart"))
+    p.focus("#search"), p.js("document.getElementById('search').value=''"), p.type("qqqqzz")
+    p.until("document.getElementById('search-results').innerText.includes('No results')")
+
+
+# ------------------------------------------------------------------ margin, as Kite answers it
+def margin(p, **m):
+    """What the page is told a margin is (there is no Kite here)."""
+    p.js("""(()=>{const f=window.__f||(window.__f=window.fetch);window.fetch=(u,...a)=>String(u).endsWith('/api/margin')?new Promise(r=>setTimeout(()=>r(new Response(JSON.stringify(%s),{status:200,headers:{'Content-Type':'application/json'}})),50)):f(u,...a)})()""",
+         {"initial": 100000, "final": 60000, "charges": 12.5, "live": True, "available": 45000, "segment": "equity", **m})
+
+
+def test_not_enough_margin_is_said_everywhere(p):
+    margin(p)
+    ticket(p, "NIFTY 26000 CE", "SELL")
+    t = p.until(TICKET, lambda t: "short by" in t["text"])["text"]
+    assert "60,000.00" in t and "45,000.00" in t and "15,000.00" in t
+    margin(p, available=90000), p.set(".modal input", "2")
+    assert "short by" not in p.until(TICKET, lambda t: "90,000.00" in t["text"])["text"]
+    p.key("Escape")
+    margin(p)
+    i = next(x for x in p.server.get("/api/search", q="NIFTY 26000 CE", options="true") if x["tradable"])
+    p.tab("baskets"), p.click("#bk-new"), p.until("T.all('#bk-detail input').length")
+    p.focus("#bk-detail input[placeholder^=Add]"), p.type("NIFTY 26000 CE")
+    p.until("T.all('#bk-detail .pr').length&&T.all('#bk-detail .pr')[0].innerText.includes('26000 CE')"), p.click("#bk-detail .pr", "S")
+    assert "short by ₹15,000.00" in p.until(lambda: p.text("#bk-margin"), lambda t: "short" in t) and "without hedge benefit" in p.text("#bk-margin") and "charges" in p.text("#bk-margin")
+    p.answer = False
+    p.click("#bk-detail", "Execute")
+    assert "NOT ENOUGH MARGIN: short by ₹15,000.00" in p.until(lambda: p.dialogs and p.dialogs[-1]) and not p.server.get("/api/orders")
+    margin(p, available=None, live=False)
+    p.answer = True
+    p.until("!document.getElementById('bk-detail').inert")
+    p.click("#bk-detail", "Execute"), p.toast("all filled")
+    assert "paper: funds not checked" in p.dialogs[-1] and held(p) == {(i["symbol"], "NRML"): -65}
+    st = Strategy(p)
+    margin(p)
+    st.template("Short Straddle", 2)
+    assert "short by" in p.until(lambda: p.text("#st-margin"), lambda t: "short" in t)
+
+
+# ------------------------------------------------------------------ the boxes of a basket
+def test_what_a_basket_refuses(p):
+    i = next(x for x in p.server.get("/api/search", q="NIFTY 26000 CE", options="true") if x["tradable"])
+    it = {"token": i["token"], "side": "BUY", "qty": 65, "product": "NRML", "order_type": "LIMIT", "price": 10}
+    p.server.post("/api/baskets", {"name": "a", "items": [it]}), p.server.post("/api/baskets", {"name": "b", "items": []})
+    p.open(), p.tab("baskets"), p.until("T.all('#bk-items tbody tr').length", 1)
+    box = lambda n, v: p.js("T.set(document.querySelectorAll('#bk-items tbody input')[%s],%s)", n, v)
+    row = lambda: p.js("[...document.querySelectorAll('#bk-items tbody input')].map(i=>i.value)")
+    typ = lambda v: p.js("T.set([...document.querySelectorAll('#bk-items select')].find(s=>[...s.options].some(o=>o.value==='SL-M')),%s)", v)
+    box(0, "2")
+    assert row()[:2] == ["2", "130"]
+    box(1, "195")
+    assert row()[:2] == ["3", "195"]
+    for n, v, say in ((0, "1.5", "lots must be a whole number"), (0, "", "lots must be"), (1, "100", "multiple of the lot size"), (1, "-65", "multiple of the lot size"), (1, "65", ""), (2, "10.02", "0.05"), (2, "", "price"), (2, "10", "")):
+        box(n, v)
+        said = p.text("#bk-block")
+        assert say.lower() in said.lower() and bool(said) == bool(say), (n, v, said)
+        if say:
+            p.click("#bk-detail", "Save"), p.toast("Not saved: correct"), p.click("#bk-detail", "Execute"), p.toast("correct")
+    typ("SL")
+    assert "trigger" in p.text("#bk-block").lower()
+    box(3, "9.5"), typ("SL-M")
+    assert not p.text("#bk-block") and len(row()) == 3
+    # unsaved changes are kept unless one says so
+    p.answer = False
+    p.js("T.all('#bk-list .algo-card').find(c=>c.innerText.includes('b')&&!c.classList.contains('sel')).click()")
+    assert p.dialogs[-1] == "Discard unsaved changes?" and len(row()) == 3
+    p.click("#bk-detail", "Save"), p.toast("Saved")
+    x, = p.server.get("/api/baskets")[0]["items"]
+    assert (x["qty"], x["order_type"], x["trigger_price"]) == (65, "SL-M", 9.5) and not p.server.get("/api/orders")
+    p.click("#bk-items button[title=Remove]")
+    p.until(lambda: "No orders yet" in p.text("#bk-detail"))
+    p.answer = True
+    p.click("#bk-detail", "Execute"), p.toast("The basket is empty")
+    assert not p.server.get("/api/baskets")[0]["items"] and not p.server.get("/api/orders")
+
+
+def test_a_basket_list_that_comes_late(p):
+    """What was typed, or made, while the list was loading stays."""
+    i = next(x for x in p.server.get("/api/search", q="NIFTY 26000 CE", options="true") if x["tradable"])
+    p.server.post("/api/baskets", {"name": "a", "items": [{"token": i["token"], "side": "BUY", "qty": 65, "product": "NRML", "order_type": "MARKET"}]})
+    p.open()
+    p.js("(()=>{const f=window.fetch;window.fetch=async(u,o)=>{const r=await f(u,o);if(String(u).endsWith('/api/baskets')&&!o?.body)await new Promise(d=>setTimeout(d,700));return r}})()")
+    late = lambda: p.js("new Promise(r=>setTimeout(r,1000))")
+    p.tab("baskets"), p.set("#bk-items .qty-in", "130"), late()
+    assert p.js("document.querySelector('#bk-items .qty-in').value") == "130"
+    p.click("#bk-detail", "Save"), p.toast("Saved")
+    p.tab("algos"), p.tab("baskets"), p.click("#bk-new"), late()
+    assert len(p.js("T.all('#bk-list .algo-card').map(c=>c.innerText)")) == 2 and "No orders yet" in p.text("#bk-detail")
+
+
+# ------------------------------------------------------------------ Holdings
+def test_holdings_on_either_side(p):
+    real = {h["symbol"]: h for h in p.server.get("/api/holdings")["rows"]}
+    gain = sum((h["ltp"] - h["avg_price"]) * h["qty"] for h in real.values())
+    p.tab("holdings")
+    assert num(p.until(lambda: p.text("#hold-pnl")).split("&L ")[1].split(" ")[0]) == pytest.approx(gain, abs=0.05)
+    p.js("document.querySelector('#hold-body .wl-row button[title=Sell]').click()")
+    t = p.until(TICKET, lambda t: t and t["price"])
+    assert "SELL 1 qty" in t["text"] and p.js("[...document.querySelectorAll('.modal select')].map(s=>s.value)")[0] == "CNC"
+    p.key("Escape"), right(p, "holdings")
+    r = p.until(ROWS % "hold-table", lambda r: len(r) == 7)
+    assert {x[0] for x in r[1:]} == set(real)
+    p.server.get("/test/price", name="INFY", p=2000)
+    pnl = [k for k, h in enumerate(r[0]) if h == "P&L"][0]
+    p.until(lambda: num(next(x for x in p.js(ROWS % "hold-table") if x[0] == "INFY")[pnl]), pytest.approx((2000 - real["INFY"]["avg_price"]) * 30, abs=0.05))
+
+
+# ------------------------------------------------------------------ Analytics
+def test_analytics_numbers(p):
+    p.tab("analytics")
+    p.until("document.getElementById('an-expiry').options.length>3")
+    p.click("#an-format", "Tables")
+    c = p.server.get("/api/optionchain", underlying="NIFTY", strikes=15)
+    card = "#an-body [data-panel=%s] .ch-table"
+    rows = lambda k: p.js("T.all('%s tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))" % (card % k))
+    r = p.until(lambda: rows("oiBars"), lambda r: len(r) == len(c["rows"]) + 1)
+    assert [float(x[0]) for x in r[1:]] == [x["strike"] for x in c["rows"]]
+    stats = p.text("#an-oi-stats").lower().replace("\n", " ")
+    assert f"{c['pcr']:.3f}" in stats and f"{c['max_pain']:g}" in stats
+    # one contract tracked: four at most, each once
+    strike = lambda k: (p.set("#an-track-strike", f"{k:g}"), p.click("#an-body [data-panel=track]", "Add"), p.idle())
+    p.until("T.all('#an-track .chip').length", 2)
+    for k in c["rows"][:3]:
+        strike(k["strike"])
+    p.toast("At most 4"), p.until("T.all('#an-track .chip').length", 4)
+    # one panel over all, hidden, brought back; remembered
+    p.set("#an-solo", "pain"), p.until("T.all('#an-oi .an-card').length", 1)
+    p.set("#an-solo", ""), p.js("document.querySelector('[data-panel=pcr] .an-hide').click()"), p.until("T.all('#an-oi .an-card').length", 3)
+    p.open(fresh=False), p.tab("analytics")
+    p.until("T.all('#an-oi .an-card').length", 3)
+    p.until(lambda: len(rows("oiBars")) > 10)
+    # quickly to another underlying and back, and another segment
+    p.set("#an-underlying", "SENSEX"), p.set("#an-underlying", "BANKEX")
+    p.until(lambda: rows("oiBars"), lambda r: len(r) > 5 and all(60000 < float(x[0]) < 75000 for x in r[1:]))
+    p.idle()
+    assert 60000 < float(rows("oiBars")[1][0]) < 75000
+    p.click("#an-mode", "Volatility"), p.click("#an-format", "Tables")
+    p.until(lambda: len(rows("term")), lambda n: n > 1)
+    p.click("#an-mode", "Futures"), p.click("#an-buildup", "Indices"), p.click("#an-buildup", "Stocks"), p.click("#an-buildup", "Indices")
+    names = "T.all('#an-bu-table tr').slice(1).map(r=>r.cells[0].innerText)"
+    p.until(names, lambda n: n and "NIFTY" in n)
+    p.idle()
+    assert "RELIANCE" not in p.js(names)
+    p.click("#an-bu-table th"), p.until(names, lambda n: n == sorted(n, reverse=True)), p.click("#an-bu-table th"), p.until(names, lambda n: n == sorted(n))
+
+
+# ------------------------------------------------------------------ Pairs
+def test_pairs_figures(p):
+    """Ratio, mean, Z-score and correlation against sums done here."""
+    import statistics as s
+    from math import log
+    p.tab("pairs")
+    st = lambda: p.js("Object.fromEntries([...document.querySelectorAll('#pr-stats .stat')].map(x=>[x.children[0].innerText.toLowerCase(),x.children[1].innerText]))")
+    p.until(lambda: st().get("ratio"))
+    for win, basis in ((60, "Returns"), (20, "Returns"), (20, "Prices")):
+        p.set("#pr-window", str(win), 0), p.click("#pr-basis", basis)
+        d = p.server.get("/api/pair", a="HDFCBANK|EQ", b="ICICIBANK|EQ", interval="1D")
+        a, b = [r[1][3] for r in d["rows"]], [r[2][3] for r in d["rows"]]
+        ratio = [x / y for x, y in zip(a, b)][-win:]
+        x, y = (a, b) if basis == "Prices" else ([0, *(log(q / o) for o, q in zip(v, v[1:]))] for v in (a, b))
+        got = p.until(st, lambda g: f"mean ({win})" in g)
+        assert num(got["ratio"]) == pytest.approx(ratio[-1], abs=1e-3) and num(got[f"mean ({win})"]) == pytest.approx(s.mean(ratio), abs=1e-3)
+        assert num(got["z-score"]) == pytest.approx((ratio[-1] - s.mean(ratio)) / s.stdev(ratio), abs=0.05)
+        assert num(got[f"correlation ({win})"]) == pytest.approx(s.correlation(x[-win:], y[-win:]), abs=0.02), (win, basis)
+    p.set("#pr-window", "2"), p.toast("Window: a whole number")
+    assert p.js("document.getElementById('pr-window').value") == "20"
+    was = num(st()["ratio"])
+    p.click("#pr-swap"), p.until(lambda: num(st()["ratio"]), pytest.approx(1 / was, rel=1e-3))
+    p.focus("#pr-a"), p.type("HDFCBANK")
+    p.until("T.all('#pr-a-results .res').length"), p.key("Enter"), p.toast("two different")
+    p.focus("#pr-a"), p.type("INFY"), p.until("T.all('#pr-a-results .res').length"), p.key("Enter")
+    p.until(lambda: "INFY" in p.text("#pr-charts"))
+    p.server.get("/test/price", name="INFY", p=3260)
+    p.until(lambda: num(st()["ratio"]), pytest.approx(3260 / 1985, rel=1e-3))
+    p.click("#pr-view", "Ratio")
+    assert p.js("document.getElementById('pr-charts').classList.contains('solo')")
+    p.click("#pr-intervals", "15m"), p.idle(), p.open(fresh=False), p.tab("pairs")
+    assert p.js("[document.querySelector('#pr-intervals .on').dataset.iv,document.querySelector('#pr-view .on').dataset.v]") == ["15m", "ratio"]
+
+
+# ------------------------------------------------------------------ panes and tabs by mouse
+def test_a_pane_dragged_wider(p):
+    at = "(()=>{const h=T.all('.splitter')[0],r=h.getBoundingClientRect();return [r.x+r.width/2,r.y+r.height/2,h.previousElementSibling.getBoundingClientRect().width]})()"
+    x, y, w = p.js(at)
+    m = lambda t, x, n=0: p.cmd("Input.dispatchMouseEvent", type=t, x=x, y=y, button="left", clickCount=n, buttons=1)
+    m("mousePressed", x, 1), m("mouseMoved", x + 40), m("mouseMoved", x + 80), m("mouseReleased", x + 80, 1)
+    assert p.js(at)[2] == pytest.approx(w + 80, abs=3)
+    p.open(fresh=False)
+    assert p.js(at)[2] == pytest.approx(w + 80, abs=3)
+    p.js("T.all('.splitter')[0].dispatchEvent(new MouseEvent('dblclick',{bubbles:true}))")
+    assert p.js(at)[2] == pytest.approx(w, abs=3)
+
+
+def test_a_tab_dragged_to_the_other_side(p):
+    p.js("""(()=>{const d=new DataTransfer(),t=document.querySelector('.tab[data-view="movers"]'),to=document.getElementById('view-watchlist').parentElement,ev=(n,k)=>n.dispatchEvent(new DragEvent(k,{bubbles:true,cancelable:true,dataTransfer:d,clientX:50,clientY:400}));
+      ev(t,'dragstart');ev(to,'dragover');ev(to,'drop');ev(t,'dragend')})()""")
+    side = "document.getElementById('view-%s').closest('.pane-views').dataset.pane"
+    assert p.js(side % "movers") == "left"
+    p.js("""(()=>{const d=new DataTransfer(),t=document.querySelector('.tab[data-view="chart"]'),to=document.getElementById('view-watchlist').parentElement,ev=(n,k)=>n.dispatchEvent(new DragEvent(k,{bubbles:true,cancelable:true,dataTransfer:d,clientX:50,clientY:400}));
+      ev(t,'dragstart');ev(to,'dragover');ev(to,'drop');ev(t,'dragend')})()""")
+    assert p.js(side % "chart") == "right"  # it only fits there

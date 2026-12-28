@@ -19,7 +19,7 @@ const CE = PALETTE[0], PE = PALETTE[1];
 const A = {
   mode: "oi", underlying: null, expiry: null, strikes: 15, active: false, busy: false, last: {},
   oiView: "oi", oi: null, track: [],          // track: [{token, label, kind, slot}]
-  smile: [], vol: null,                        // smile: [{expiry, slot}]
+  smile: [], vol: null, seq: 0,                        // smile: [{expiry, slot}]
   segment: "stocks", filter: "", sort: ["oi_change_pct", -1], buildup: null,
 };
 const charts = {};
@@ -34,13 +34,20 @@ const PANELS = {
   oi: [["oiBars", "Open interest by strike"], ["pcr", "PCR through the session"], ["pain", "Max pain and spot"], ["track", "OI through the session"]],
   vol: [["smile", "IV smile"], ["term", "ATM IV term structure"]],
 };
-const hidden = new Set(JSON.parse(localStorage.getItem("an-hidden") || "[]"));
+const remembered = (key) => { try { return JSON.parse(localStorage.getItem(key)); } catch { return null; } };  // a bad value: none
+const listOf = (v) => (Array.isArray(v) ? v : []);
+const hidden = new Set(listOf(remembered("an-hidden")));
 const panelTitle = (id) => Object.values(PANELS).flat().find(([k]) => k === id)[1];
 
 // how the panels are shown; remembered. layout: in a grid, or one per row; tables: the panels showing numbers instead
 // of their chart; solo: per view, the one panel over the whole area
 const V = { layout: "grid", tables: [], solo: {} };
-try { Object.assign(V, JSON.parse(localStorage.getItem("an-view") || "{}")); } catch { /* as at first */ }
+{
+  const was = remembered("an-view") || {};
+  if (was.layout === "scroll") V.layout = "scroll";
+  V.tables = listOf(was.tables);
+  if (was.solo && typeof was.solo === "object") V.solo = was.solo;
+}
 const tables = new Set(V.tables);
 const cards = {};  // id: { card, table, grow }: its box and buttons
 let backTo = 0;    // where the page was scrolled to when a panel was enlarged
@@ -131,7 +138,7 @@ export async function initAnalytics() {
     A.underlying = names[0];
     uSel.replaceChildren(...names.map((n) => el("option", { value: n }, n)));
   } catch { /* not ready yet: filled on first show */ }
-  uSel.addEventListener("change", () => { A.underlying = uSel.value; A.expiry = null; A.track = []; A.smile = []; loadExpiries().then(() => refresh(true)); });
+  uSel.addEventListener("change", () => { A.underlying = uSel.value; A.expiry = null; A.expiries = null; A.track = []; A.smile = []; refresh(true); });
   eSel.addEventListener("change", () => { A.expiry = eSel.value; A.track = []; refresh(true); });
   kSel.addEventListener("change", () => { A.strikes = Number(kSel.value); refresh(true); });
   $("an-mode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
@@ -174,7 +181,9 @@ async function initUnderlyings() {
 
 async function loadExpiries() {
   if (!A.underlying) return;
-  const exps = await api(`/api/expiries?underlying=${encodeURIComponent(A.underlying)}`);
+  const name = A.underlying;
+  const exps = await api(`/api/expiries?underlying=${encodeURIComponent(name)}`);
+  if (name !== A.underlying) return;
   A.expiries = exps;
   if (!A.expiry || !exps.includes(A.expiry)) A.expiry = exps[0];
   $("an-expiry").replaceChildren(...exps.map((e) => el("option", { value: e, selected: e === A.expiry }, expiryLabel(e))));
@@ -189,14 +198,16 @@ async function refresh(force) {
   if (!due) return;
   A.busy = true;
   A.last[A.mode] = Date.now();
+  const seq = ++A.seq, late = () => seq !== A.seq;  // asked again since: this answer is dropped
   try {
     if (!A.expiries) await loadExpiries();
-    if (A.mode === "oi") await loadOi();
-    else if (A.mode === "vol") await loadVol();
-    else await loadBuildup();
+    if (late()) return;
+    if (A.mode === "oi") await loadOi(late);
+    else if (A.mode === "vol") await loadVol(late);
+    else await loadBuildup(late);
   } catch (e) {
-    $("an-status").textContent = e.message;
-  } finally { A.busy = false; }
+    if (!late()) $("an-status").textContent = e.message;
+  } finally { if (!late()) A.busy = false; }
 }
 
 function status(d, what) {
@@ -232,10 +243,10 @@ function addTrack(strike, kind) {
   refresh(true);
 }
 
-async function loadOi() {
+async function loadOi(late) {
   const q = query({ underlying: A.underlying, expiry: A.expiry, strikes: A.strikes, track: A.track.map((t) => t.token).join(",") });
   const d = await api(`/api/analytics/oi?${q}`);
-  if (d.underlying !== A.underlying || d.expiry !== A.expiry) return;
+  if (late()) return;
   A.oi = d;
   status(d, "OI history");
   // first view of an expiry: track the ATM pair
@@ -339,10 +350,10 @@ function renderSmilePicker() {
   }));
 }
 
-async function loadVol() {
+async function loadVol(late) {
   const q = query({ underlying: A.underlying, strikes: A.strikes, smile: A.smile.map((s) => s.expiry).join(",") });
   const d = await api(`/api/analytics/vol?${q}`);
-  if (d.underlying !== A.underlying) return;
+  if (late()) return;
   A.vol = d;
   A.loading = false;
   $("an-status").textContent = "";
@@ -379,8 +390,9 @@ function buildBuildup() {
     el("div", { class: "an-table" }, el("table", { class: "grid", id: "an-bu-table" })));
 }
 
-async function loadBuildup() {
+async function loadBuildup(late) {
   const d = await api(`/api/analytics/buildup?segment=${A.segment}`);
+  if (late()) return;
   A.buildup = d;
   status(d, "previous OI");
   renderBuildup();

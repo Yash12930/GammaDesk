@@ -5,11 +5,12 @@ import { px, int, el, toast, instLabel, isWhole, isLotQty, pxProblem, orderPxPro
 import { getOrderMode } from "./orders.js";
 import { typing } from "./typing.js";
 
-const B = { list: [], sel: null, form: null, dirty: false, loaded: false, searchQ: "", busy: false };
+const B = { list: [], sel: null, form: null, dirty: false, loaded: false, searchQ: "", busy: false, seq: 0 };
 const TYPES = ["MARKET", "LIMIT", "SL", "SL-M"];
 
 export async function loadBaskets() {
-  try { B.list = await api("/api/baskets"); B.loaded = true; } catch (e) { toast(`Baskets: ${e.message}`, "err"); }
+  const seq = ++B.seq;  // one made, saved or deleted meanwhile: this answer is older than that
+  try { const got = await api("/api/baskets"); if (seq === B.seq) B.list = got; B.loaded = true; } catch (e) { toast(`Baskets: ${e.message}`, "err"); }
   return B.list;
 }
 export const getBaskets = () => B.list;
@@ -151,13 +152,14 @@ export async function initBaskets() {
 export async function refreshBaskets() {
   if (B.dirty) return;
   await loadBaskets();
+  if (B.dirty) { renderList(); return; }  // edited while it was loading
   if (B.sel && !B.list.some((b) => b.id === B.sel)) B.sel = null;
   renderList();
   if (B.sel) select(B.sel); else if (B.list.length) select(B.list[0].id); else renderEmpty();
 }
 
 const current = () => B.list.find((b) => b.id === B.sel);
-function upsert(b) { const i = B.list.findIndex((x) => x.id === b.id); if (i >= 0) B.list[i] = b; else B.list.push(b); }
+function upsert(b) { B.seq++; const i = B.list.findIndex((x) => x.id === b.id); if (i >= 0) B.list[i] = b; else B.list.push(b); }
 const toForm = (b) => ({
   id: b.id, name: b.name,
   items: b.items.filter((it) => it.instrument).map((it) => ({ ...it, token: it.instrument.token, inst: it.instrument })),
@@ -363,7 +365,7 @@ async function remove() {
   if (!confirm(`Delete basket "${f.name}"?`)) return;
   try {
     await api(`/api/baskets/${f.id}`, { method: "DELETE" });
-    B.list = B.list.filter((b) => b.id !== f.id); B.dirty = false; B.sel = null; B.form = null;
+    B.seq++; B.list = B.list.filter((b) => b.id !== f.id); B.dirty = false; B.sel = null; B.form = null;
     renderList();
     if (B.list.length) select(B.list[0].id); else renderEmpty();
   } catch (e) { toast(e.message, "err"); }

@@ -6,7 +6,7 @@ import { addToBasket, marginFor, marginShort } from "./baskets.js";
 import { getShown, showButton, signedPx } from "./show.js";
 
 let mode = { order_mode: "paper", broker: "paper" };
-let posCells = new Map();
+let posCells = new Map();  // token -> its rows' cells (one per product held)
 let ordCells = new Map();  // token -> LTP cells of open orders (right-side table)
 let positions = [];
 let orders = [];
@@ -253,8 +253,13 @@ const bookHead = (title, ...buttons) => el("div", { class: "panel-head" }, el("h
 const pctOf = (v) => (v == null || !Number.isFinite(v) ? "-" : `${v >= 0 ? "+" : ""}${v.toFixed(2)}%`);
 const isOpen = (o) => ["OPEN", "TRIGGER PENDING", "PENDING"].includes(String(o.status).toUpperCase());
 
+let ordSeq = 0, posSeq = 0;  // an answer that a newer one has overtaken is dropped
 export async function refreshOrders() {
-  try { orders = await api("/api/orders"); } catch (e) { bookError("ord", e.message); return; }
+  const seq = ++ordSeq;
+  let got;
+  try { got = await api("/api/orders"); } catch (e) { if (seq === ordSeq) bookError("ord", e.message); return; }
+  if (seq !== ordSeq) return;
+  orders = got;
   paintOrders();
 }
 
@@ -332,7 +337,11 @@ async function cancel(id) {
 }
 
 export async function refreshPositions() {
-  try { positions = await api("/api/positions"); } catch (e) { bookError("pos", e.message); return; }
+  const seq = ++posSeq;
+  let got;
+  try { got = await api("/api/positions"); } catch (e) { if (seq === posSeq) bookError("pos", e.message); return; }
+  if (seq !== posSeq) return;
+  positions = got;
   paintPositions();
 }
 
@@ -351,6 +360,8 @@ function positionActions(p, tok) {
   ];
 }
 
+const addCells = (tok, c) => { if (!posCells.has(tok)) posCells.set(tok, []); posCells.get(tok).push(c); };
+
 function paintPositions() {
   posCells = new Map();
   if (showWide("pos", isWide("pos"))) { paintPositionsWide(); return; }
@@ -365,7 +376,7 @@ function paintPositions() {
     const ltp = el("div", { class: "ltp num" }, px(p.ltp));
     const pnl = el("div", { class: `chg num ${cls(p.pnl)}` }, signed(p.pnl));
     const tok = Number(p.token) || 0;
-    if (tok) { posCells.set(tok, { p, ltp, pnl, pnlClass: "chg num" }); toks.push(tok); }
+    if (tok) { addCells(tok, { p, ltp, pnl, pnlClass: "chg num" }); toks.push(tok); }
     const sub = el("span", {}, el("span", { class: cls(p.qty) }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "closed"), ` @ ${px(p.avg_price)} · ${p.product}`);
     return sideRow(tok, p.symbol, sub, ltp, pnl, positionActions(p, tok));
   }));
@@ -407,7 +418,7 @@ function paintPositionsWide() {
     const pnl = el("td", { class: `num ${cls(p.pnl)}` }, signed(p.pnl));
     const c = { p, ltp, pnl, chgAbs: posShown.chg ? el("td") : null, chg: posShown.chg_pct ? el("td") : null, pnlClass: "num" };
     paintChg(c);
-    if (tok) { posCells.set(tok, c); toks.push(tok); }
+    if (tok) { addCells(tok, c); toks.push(tok); }
     return el("tr", { class: p.qty ? "" : "closed" },
       el("td", { class: "l" }, p.symbol, p.exchange ? el("span", { class: "muted exch" }, p.exchange) : null),
       posShown.product ? el("td", { class: "l" }, tag(p.product)) : null,
@@ -504,24 +515,23 @@ export function initOrders() {
     for (const t of batch) {
       const oc = ordCells.get(t.token);
       if (oc && t.ltp != null) for (const td of oc) td.textContent = px(t.ltp);
-      const c = posCells.get(t.token);
-      if (!c) continue;
-      // live P&L only for paper (we know realised separately); broker P&L refreshes on order events
-      const p = c.p;
-      const last = p.ltp;
-      if (p.realised !== undefined) {
-        p.ltp = t.ltp;
-        p.pnl = p.realised + (t.ltp - p.avg_price) * p.qty * (p.multiplier || 1);
-      } else if (p.qty) {
-        p.pnl += (t.ltp - p.ltp) * p.qty * (p.multiplier || 1);
-        p.ltp = t.ltp;
+      for (const c of posCells.get(t.token) || []) {
+        const p = c.p;
+        const last = p.ltp;
+        if (p.realised !== undefined) {  // paper: realised is known separately
+          p.ltp = t.ltp;
+          p.pnl = p.realised + (t.ltp - p.avg_price) * p.qty * (p.multiplier || 1);
+        } else if (p.qty) {
+          p.pnl += (t.ltp - p.ltp) * p.qty * (p.multiplier || 1);
+          p.ltp = t.ltp;
+        }
+        if (last != null && c.ltp.isConnected) flash(c.ltp, p.ltp - last);
+        c.ltp.textContent = px(p.ltp);
+        c.pnl.textContent = signed(p.pnl);
+        c.pnl.className = `${c.pnlClass} ${cls(p.pnl)}`;
+        if (c.chg || c.chgAbs) paintChg(c);
+        touched = true;
       }
-      if (last != null && c.ltp.isConnected) flash(c.ltp, p.ltp - last);
-      c.ltp.textContent = px(p.ltp);
-      c.pnl.textContent = signed(p.pnl);
-      c.pnl.className = `${c.pnlClass} ${cls(p.pnl)}`;
-      if (c.chg || c.chgAbs) paintChg(c);
-      touched = true;
     }
     if (touched) paintTotal();
   });

@@ -32,9 +32,9 @@ def read_json(path: Path, kind: type) -> Any:
         return None
 
 
-def write_json(path: Path, data: Any) -> None:
+def write_json(path: Path, data: Any, indent: int | None = 1) -> None:
     tmp = path.with_name(path.name + ".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
+    tmp.write_text(json.dumps(data, indent=indent), encoding="utf-8")
     _retry(lambda: os.replace(tmp, path))
 
 

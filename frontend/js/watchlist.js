@@ -52,7 +52,7 @@ const SORTS = [
 const SORT_EVERY = 2000;  // ms
 let rows = [];            // the rows on screen
 let sorts = {};           // list id -> [k, 1 | -1]
-try { sorts = JSON.parse(localStorage.getItem("wl-sort")) || {}; } catch { /* bad value: own order */ }
+try { const s = JSON.parse(localStorage.getItem("wl-sort")); if (s && typeof s === "object") sorts = s; } catch { /* bad value: own order */ }
 const sortFor = () => { const s = sorts[active]; return Array.isArray(s) && SORTS.some((o) => o.k === s[0]) ? [s[0], s[1] < 0 ? -1 : 1] : null; };
 const sortBtn = () => sortButton("watchlist", active === "fno" ? SORTS.filter((o) => o.k !== "expiry") : SORTS, sortFor(),
   active === "fno" ? "Default order" : "Order added", (s) => {

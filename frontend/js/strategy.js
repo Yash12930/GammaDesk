@@ -56,13 +56,16 @@ async function setUnderlying(name) {
     const c = await chainFor(null);
     st.expiry = c.expiry;
     fillExpiries(c);
-  } catch (e) { toast(e.message, "err"); }
+  } catch (e) { if (st.underlying === name) toast(e.message, "err"); }
   renderAll();
 }
 
+// Fails when the underlying was changed meanwhile: that chain's contracts are not the new one's
 async function chainFor(expiry) {
   if (st.chains.has(expiry)) return st.chains.get(expiry);
-  const c = await fetchChain(st.underlying, expiry);
+  const name = st.underlying;
+  const c = await fetchChain(name, expiry);
+  if (name !== st.underlying) throw new Error(`${name} was changed to ${st.underlying}`);
   st.chains.set(c.expiry, c);
   return c;
 }
@@ -85,13 +88,13 @@ function makeLeg(chain, side, kind, strike, lots = 1) {
     if (!f) return null;
     const t = Feed.get(f.token);
     return { id: nextId++, on: true, side, kind, expiry: f.expiry || chain.expiry, strike: null, lots, entry: t ? t.ltp : f.ltp, token: f.token, symbol: f.symbol, iv: null,
-      tick: f.tick_size || 0.05 };
+      lot: f.lot_size || chain.lot_size, tick: f.tick_size || 0.05 };
   }
   const q = legFromChain(chain, kind, strike);
   if (!q) return null;
   return {
     id: nextId++, on: true, side, kind, expiry: chain.expiry, strike, lots,
-    entry: q.ltp ?? 0, ltp: q.ltp, token: q.token, symbol: q.symbol, iv: q.iv ? q.iv / 100 : (chain.atm_iv || 15) / 100, tick: chain.tick_size || 0.05,
+    entry: q.ltp ?? 0, ltp: q.ltp, token: q.token, symbol: q.symbol, iv: q.iv ? q.iv / 100 : (chain.atm_iv || 15) / 100, lot: chain.lot_size, tick: chain.tick_size || 0.05,
   };
 }
 
@@ -116,7 +119,8 @@ function closeOf() {
 function asof() { const c = currentChain(); return (c && c.asof) || Date.now(); }
 const isOpen = (l) => l.exit == null;  // a closed leg (exit price set) is booked P&L, not part of the payoff
 const ivOf = (l) => l.ivOver || l.liveIv || l.iv || 0.15;
-const unitsOf = (l) => l.lots * lotSize() * mult() * (l.side === "BUY" ? 1 : -1);
+const qtyOf = (l) => l.lots * (l.lot || lotSize());  // expiries can have different lot sizes
+const unitsOf = (l) => qtyOf(l) * mult() * (l.side === "BUY" ? 1 : -1);
 const bookedOf = (l) => (l.exit - l.entry) * unitsOf(l);
 const openLegs = () => st.legs.filter((l) => l.on && isOpen(l));
 
@@ -151,8 +155,7 @@ function legValue(l, S, atMs, ivShift, r) {
 function pnlAt(legs, S, atMs, ivShift, r) {
   let total = 0;
   for (const l of legs) {
-    const qty = l.lots * lotSize() * mult() * (l.side === "BUY" ? 1 : -1);
-    total += qty * (legValue(l, S, atMs, ivShift, r) - l.entry);
+    total += unitsOf(l) * (legValue(l, S, atMs, ivShift, r) - l.entry);
   }
   return total;
 }
@@ -201,8 +204,11 @@ function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = 
   const T = BS.yearsTo(firstExp, nowMs, closeOf());
   let pop = 0;
   for (let i = 1; i < W.length; i++) {
-    const mid = (wv[i - 1] + wv[i]) / 2;
-    if (mid > 0) pop += BS.probBetween(S0, W[i - 1], i === W.length - 1 ? Infinity : W[i], T, carryOf(firstExp), sigma);
+    const a = wv[i - 1], b = wv[i], end = i === W.length - 1;
+    if (a <= 0 && b <= 0 && !(end && slope > 1e-6)) continue;
+    const cut = W[i - 1] + ((W[i] - W[i - 1]) * a) / (a - b);  // the breakeven inside, where it changes sign
+    const lo = a < 0 ? cut : W[i - 1], hi = b < 0 && !(end && slope > 1e-6) ? cut : end ? Infinity : W[i];
+    pop += BS.probBetween(S0, lo, hi, T, carryOf(firstExp), sigma);
   }
 
   // net premium and Greeks
@@ -240,7 +246,11 @@ export async function initStrategy() {
   const tpl = document.getElementById("st-templates");
   tpl.replaceChildren(...Object.keys(TEMPLATES).map((name) => el("button", { class: "btn", onclick: () => applyTemplate(name) }, name)));
 
-  document.getElementById("st-expiry").addEventListener("change", async (e) => { st.expiry = e.target.value; await chainFor(st.expiry); renderAll(); });
+  document.getElementById("st-expiry").addEventListener("change", async (e) => { 
+    st.expiry = e.target.value;
+    try { await chainFor(st.expiry); } catch (x) { toast(x.message, "err"); }
+    renderAll();
+  });
   const uSel = document.getElementById("st-underlying");
   try {
     const names = await api("/api/underlyings");
@@ -834,7 +844,7 @@ function basketOrders(legs) {
   const product = document.getElementById("st-product").value;
   const market = otypeOf() === "MARKET";
   return legs.map((l) => ({
-    token: l.token, side: l.side, qty: l.lots * lotSize(), order_type: market ? "MARKET" : "LIMIT",
+    token: l.token, side: l.side, qty: qtyOf(l), order_type: market ? "MARKET" : "LIMIT",
     // no LTP: Entry, for the margin only (orderProblems stops the order itself)
     price: market ? 0 : limitOf(l) || limitOf(l, "LIMIT"), product,
   }));
@@ -928,7 +938,7 @@ function fillSaved() {
 }
 
 const specOf = (l) => ({ on: l.on, side: l.side, kind: l.kind, expiry: l.expiry, strike: l.strike, lots: l.lots, entry: l.entry,
-  exit: l.exit ?? null, iv: l.ivOver ?? null, lot_size: lotSize(), multiplier: mult(),
+  exit: l.exit ?? null, iv: l.ivOver ?? null, lot_size: l.lot || lotSize(), multiplier: mult(),
   mark: l.mark ?? (isOpen(l) ? ltpOf(l) ?? null : null) });  // first saved: at the LTP shown
 
 async function saveStrategy() {
@@ -968,13 +978,16 @@ async function deleteStrategy() {
 async function legFromSpec(x) {
   if (!x.token) return null;
   const leg = { id: nextId++, on: x.on !== false, side: x.side, kind: x.kind, expiry: x.expiry, strike: x.kind === "FUT" ? null : x.strike,
-    lots: x.lots, entry: x.entry, token: x.token, symbol: x.symbol, iv: null, tick: 0.05, exit: x.exit ?? null, ivOver: x.iv ?? null,
+    lots: x.lots, entry: x.entry, token: x.token, symbol: x.symbol, iv: null, lot: x.lot_size, tick: 0.05, exit: x.exit ?? null, ivOver: x.iv ?? null,
     mark: x.mark ?? null };
-  if (x.kind === "FUT") { try { leg.tick = (await api(`/api/instrument/${x.token}`)).tick_size || 0.05; } catch { /* 0.05 */ } }
+  if (x.kind === "FUT") {
+    try { const i = await api(`/api/instrument/${x.token}`); leg.tick = i.tick_size || 0.05; leg.lot = i.lot_size; } catch { /* as saved */ }
+  }
   if (x.kind !== "FUT") {
     try {
       const c = await chainFor(x.expiry);
       leg.tick = c.tick_size || 0.05;
+      leg.lot = c.lot_size;
       const q = legFromChain(c, x.kind, x.strike);
       leg.iv = q && q.iv ? q.iv / 100 : (c.atm_iv || 15) / 100;
       if (q) leg.ltp = q.ltp;
@@ -987,6 +1000,7 @@ async function useLegs(underlying, specs, savedId = null) {
   if (underlying !== st.underlying) await setUnderlying(underlying);
   const legs = [];
   for (const x of specs) { const l = await legFromSpec(x); if (l) legs.push(l); }
+  if (st.underlying !== underlying) return;  // changed while these were loading
   st.legs = legs;
   st.savedId = savedId;
   fillSaved();
@@ -1012,7 +1026,7 @@ async function fromPositions() {
     if (!by.has(inst.name)) by.set(inst.name, []);
     by.get(inst.name).push({ on: true, side: p.qty > 0 ? "BUY" : "SELL", kind: inst.kind, expiry: inst.expiry,
       strike: inst.kind === "FUT" ? null : inst.strike, lots: Math.max(1, Math.round(Math.abs(p.qty) / inst.lot_size)),
-      entry: p.avg_price, token: inst.token, symbol: inst.symbol });
+      entry: p.avg_price, token: inst.token, symbol: inst.symbol, lot_size: inst.lot_size });
   });
   if (!by.size) { toast("No open F&O positions", "err"); return; }
   const name = by.size === 1 ? [...by.keys()][0]

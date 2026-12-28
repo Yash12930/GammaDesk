@@ -28,6 +28,7 @@ from typing import Callable, Optional
 from . import watchlists
 from .config import DATA_DIR
 from .dayfiles import GAP, DayFiles
+from .files import write_json
 from .greeks import IST
 
 log = logging.getLogger("scanner")
@@ -73,6 +74,7 @@ class DailyCloses:
         self.closes: dict[int, dict] = {}         # token -> {"on": ISO date fetched, "bars": [[date, close], ...]}
         self.error: Optional[str] = None
         self._unsaved = 0
+        self._saving = threading.Lock()
         try:
             self.closes = {int(k): v for k, v in json.loads(self.path.read_text()).items()}
         except FileNotFoundError:
@@ -101,15 +103,16 @@ class DailyCloses:
         return out
 
     def _save(self) -> None:
-        with self._cv:
-            cut = time.time() - DAILY_KEEP
-            self.closes = {k: v for k, v in self.closes.items() if v.get("at", 0) >= cut}
-            body = json.dumps({str(k): v for k, v in self.closes.items()})
-            self._unsaved = 0
-        try:
-            self.path.write_text(body)
-        except OSError as e:  # the closes are still in memory; saved with the next ones
-            log.warning("could not save %s: %s", self.path, e)
+        with self._saving:
+            with self._cv:
+                cut = time.time() - DAILY_KEEP
+                self.closes = {k: v for k, v in self.closes.items() if v.get("at", 0) >= cut}
+                body = {str(k): v for k, v in self.closes.items()}
+                self._unsaved = 0
+            try:
+                write_json(self.path, body, None)
+            except OSError as e:  # the closes are still in memory; saved with the next ones
+                log.warning("could not save %s: %s", self.path, e)
 
     def _run(self) -> None:
         while True:

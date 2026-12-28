@@ -457,7 +457,7 @@ def option_chain(underlying: str = config.UNDERLYING, expiry: Optional[str] = No
         "underlying": underlying, "exchange": legs[0].exchange if legs else None, "expiry": exp.isoformat(), "expiries": [e.isoformat() for e in exps],
         "spot": spot, "spot_token": und.token if und else None, "underlying_is_future": und_is_fut,
         "future": {"token": fut.token, "symbol": fut.symbol, "expiry": fut.expiry.isoformat() if fut.expiry else None,
-                   "ltp": hub.ltp(fut.token), "tick_size": fut.tick_size or 0.05} if fut else None,
+                   "ltp": hub.ltp(fut.token), "lot_size": fut.lot_size, "tick_size": fut.tick_size or 0.05} if fut else None,
         "multiplier": any_leg.multiplier, "expiry_close": expiry_close(exp, any_leg.exchange).strftime("%H:%M"),
         # the market's clock (ms): now while the session is open, else its last close; the builder values from here
         "asof": int(market_now(any_leg.exchange).timestamp() * 1000),
