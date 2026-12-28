@@ -81,7 +81,7 @@ export async function initAlgos() {
   algos = makePanel(false); alerts = makePanel(true);
   Feed.onEvent((ev) => {
     if (ev.desk && desk && ev.desk !== desk) return;  // the other desk's (paper vs live)
-    if (ev.type === "algos") { algos.update(ev.algos); alerts.update(ev.algos); }
+    if (ev.type === "algos") { algos.update(ev.algos, ev.seq); alerts.update(ev.algos, ev.seq); }
     else if (ev.type === "algo_log") notify(ev);
   });
   document.querySelectorAll(".snd-btn").forEach((b) => b.addEventListener("click", () => { setSoundOn(!soundOn()); drawSound(); if (soundOn()) play("condition", true); }));
@@ -95,7 +95,7 @@ export async function initAlgos() {
 export const addToAlgo = (inst, leg = {}) => (inst.tradable ? algos : alerts)?.add(inst, leg);
 
 function makePanel(isAlerts) {
-  const A = { list: [], sel: null, form: null, dirty: false, picker: null, busy: false };
+  const A = { list: [], seq: 0, sel: null, form: null, dirty: false, picker: null, busy: false };
   const P = isAlerts ? "at" : "al";
   const $ = (id) => document.getElementById(`${P}-${id}`);
   const MODE = isAlerts ? "watch" : "enter", noun = isAlerts ? "alert" : "algo", Noun = isAlerts ? "Alert" : "Algo", tab = isAlerts ? "Alerts" : "Algos";
@@ -121,11 +121,10 @@ function makePanel(isAlerts) {
     if (A.list.length) select(A.list[0].id); else renderEmpty();
   }
 
-  // a pushed list may have been made just before the last save or delete here: that one stays saved / deleted
-  const update = (list) => {
-    const last = A.last && Date.now() - A.last.at < 3000 ? A.last : null;
-    A.list = mine(list).filter((a) => a.id !== last?.gone);
-    if (last?.made && !A.list.some((a) => a.id === last.made.id)) A.list.push(last.made);
+  // a pushed list may have been made just before the last answer here (a save, Start, delete...): the next one has it
+  const update = (list, seq) => {
+    if (seq < A.seq) return;
+    A.list = mine(list);
     renderList(); patchLive();
   };
 
@@ -357,7 +356,6 @@ function makePanel(isAlerts) {
       if ((body.legs || []).some((l, i) => l.atm && l.atm.op !== a.legs[i]?.atm?.op || l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM / LTP. Restart the server: it is running older code.", "err");
       if (body.description.trim() && !a.description) toast("Saved, but the server didn't keep the description. Restart the server: it is running older code.", "err");
       if (lost.length) toast(`Saved, but the server didn't keep the order type of ${lost.join(", ")}. Restart the server: it is running older code.`, "err");
-      if (!A.form.id) A.last = { made: a, at: Date.now() };
       upsert(a);
       A.sel = a.id; A.form = toForm(a); A.dirty = false;
       renderList(); renderDetail();
@@ -367,6 +365,7 @@ function makePanel(isAlerts) {
   }
 
   function upsert(a) {
+    A.seq = a.seq;
     const i = A.list.findIndex((x) => x.id === a.id);
     if (i >= 0) A.list[i] = a; else A.list.push(a);
   }
@@ -468,8 +467,7 @@ function makePanel(isAlerts) {
     const a = current();
     if (kind === "delete") {
       if (!confirm(`Delete "${a.name}"?`)) return;
-      try { await api(`/api/algos/${a.id}`, { method: "DELETE" }); } catch (e) { toast(e.message, "err"); return; }
-      A.last = { gone: a.id, at: Date.now() };
+      try { A.seq = (await api(`/api/algos/${a.id}`, { method: "DELETE" })).seq; } catch (e) { toast(e.message, "err"); return; }
       A.list = A.list.filter((x) => x.id !== a.id); A.dirty = false;
       A.list.length ? select(A.list[0].id) : (A.sel = null, A.form = null, renderList(), renderEmpty());
       return;
@@ -588,7 +586,7 @@ function makePanel(isAlerts) {
     const editable = legsEditable(a);
     const typed = !isAlerts;  // an alert sends no orders: no order type
     const cols = ["Instrument", "Side", ...(typed ? ["Type"] : []), "Lots", "Qty", "Entry", "LTP", "P&L", "Status", ""];
-    const head = el("tr", {}, ...cols.map((h) => el("th", { class: ["Instrument", "Side", "Type", "Status"].includes(h) ? "l" : "",
+    const head = el("tr", {}, ...cols.map((h) => el("th", { class: ["Instrument", "Side", "Type", "Status"].includes(h) ? "l" : ["Lots", "Qty"].includes(h) ? "c" : "",
       title: h === "Type" ? "Entry order type. Exits are at market." : "" }, h)));
     const rows = f.legs.map((l, i) => {
       const lot = l.lot_size || 1;
@@ -622,8 +620,8 @@ function makePanel(isAlerts) {
           editable && !l.held ? whatCell(f, l) : el("div", {}, el("span", { class: "lg-sym" }, l.symbol), l.atm ? el("div", { class: "muted lg-atm" }, atmText(l.atm)) : null))),
         el("td", { class: "l" }, side),
         typed ? el("td", { class: "l" }, editable ? typeCell(l) : el("span", { class: "muted" }, typeText(l))) : null,
-        el("td", {}, own ? lotsIn : String(l.lots)),
-        el("td", { class: "num q" }, own ? qtyIn : int(Number(l.lots) * lot)),
+        el("td", { class: "c" }, own ? lotsIn : String(l.lots)),
+        el("td", { class: "num q c" }, own ? qtyIn : int(Number(l.lots) * lot)),
         el("td", { class: "num", "data-c": "entry" }, "-"),
         el("td", { class: "num", "data-c": "ltp" }, "-"),
         el("td", { class: "num", "data-c": "pnl" }, "-"),

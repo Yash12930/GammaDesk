@@ -276,7 +276,7 @@ function renderDetail() {
     el("h3", {}, "Orders", el("span", { class: "muted", style: "text-transform:none; letter-spacing:0; font-weight:400" }, f.items.length ? `${f.items.length} order(s)` : "")),
     f.missing.length ? el("div", { class: "block-warn" }, `Not listed any more (removed on Save): ${f.missing.join(", ")}`) : null,
     f.items.length ? el("table", { class: "grid legs2", id: "bk-items" },
-      el("thead", {}, el("tr", {}, ...cols.map((h) => el("th", { class: ["Instrument", "Side", "Product", "Type"].includes(h) ? "l" : "" }, h)))),
+      el("thead", {}, el("tr", {}, ...cols.map((h) => el("th", { class: ["Instrument", "Side", "Product", "Type"].includes(h) ? "l" : ["Lots", "Qty", "Price", "Trigger"].includes(h) ? "c" : "" }, h)))),
       el("tbody", {}, ...rows)) : el("div", { class: "help" }, "No orders yet."),
     el("div", { class: "block-warn", id: "bk-block", hidden: true }),
     el("div", { class: "bk-margin", id: "bk-margin" }),
@@ -316,11 +316,11 @@ function itemRow(f, it, i) {
   return el("tr", { dataset: { token: it.token } },
     el("td", { class: "l" }, instLabel(it.inst)),
     el("td", { class: "l" }, sel("side", ["BUY", "SELL"])),
-    el("td", {}, lotsIn), el("td", { class: "num q" }, qtyIn),
+    el("td", { class: "c" }, lotsIn), el("td", { class: "num q c" }, qtyIn),
     el("td", { class: "l" }, sel("product", products)),
     el("td", { class: "l" }, sel("order_type", TYPES, renderDetail)),
-    el("td", {}, needPrice ? num("price", { step: tick, class: "w80" }) : el("span", { class: "muted" }, "-")),
-    el("td", {}, needTrig ? num("trigger_price", { step: tick, class: "w80" }) : el("span", { class: "muted" }, "-")),
+    el("td", { class: "c" }, needPrice ? num("price", { step: tick, class: "w80" }) : el("span", { class: "muted" }, "-")),
+    el("td", { class: "c" }, needTrig ? num("trigger_price", { step: tick, class: "w80" }) : el("span", { class: "muted" }, "-")),
     el("td", { class: "num", "data-c": "ltp" }, "-"),
     el("td", {}, el("button", { class: "act", title: "Remove", onclick: () => { f.items.splice(i, 1); touch(); renderDetail(); } }, "×")));
 }
