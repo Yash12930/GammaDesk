@@ -271,7 +271,8 @@ frontend/          plain HTML/CSS/ES modules, no build step
   js/movers.js     movers tab
   js/pairs.js      pairs tab: both charts, ratio, correlation
   js/watchlist.js  watchlists, F&O list, sidebar tabs, search
-  js/algos.js      algos tab: legs, rules, live P&L, activity log
+  js/algos.js      algos and alerts tabs; js/algos/ their parts: panel.js joins list, form, actions, detail,
+                   legs, instrument, formula-box, rules and live
   js/formula.js    where the functions and their inputs are in a formula being typed
   js/analytics.js  analytics tab (OI, volatility, futures buildup); js/charts.js its canvas charts
 ```
