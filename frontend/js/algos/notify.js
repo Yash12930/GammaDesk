@@ -1,5 +1,5 @@
 // What an algo or alert did: sounds, messages, desktop notifications.
-import { toast, el, notifyFor } from "../fmt.js";
+import { toast, el, sided, notifyFor } from "../fmt.js";
 import { play, soundOn } from "../sound.js";
 
 // What an algo or alert did, as the server tagged it: a sound for each kind, and a message.
@@ -11,7 +11,7 @@ export function notify(ev) {
   const kind = ev.notify === "phone" ? "error" : ev.notify, msg = ev.entry.msg;
   if (!kind) return;
   play(kind);
-  if (kind === "condition") toast([el("b", {}, ev.name), el("div", {}, msg)], "alert");
+  if (kind === "condition") toast([el("b", {}, ev.name), el("div", {}, ...sided(msg))], "alert");
   else toast(`${ev.name}: ${msg}`, kind === "error" ? "err" : "ok");
   if ((kind === "condition" || kind === "error") && (document.hidden || !document.hasFocus()) && "Notification" in window && Notification.permission === "granted") {
     const ms = notifyFor(), n = new Notification(ev.name, { body: msg, requireInteraction: !ms });

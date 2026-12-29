@@ -363,11 +363,19 @@ def test_history_that_cannot_be_read(s):
     assert len(until(s, "fno", 5, 1, days=3)["rows"]) == 2
 
 
+def readable(path):
+    """Saved, and Windows is done putting it in place (it refuses a read in that instant)."""
+    try:
+        return bool(path.read_text())
+    except OSError:
+        return False
+
+
 def test_daily_closes_are_kept_on_disk(s, clock, tmp_path):
     s.f.hist = {(1, "1D"): daily((THU, 90), (FRI, 100), (NOW.date(), 0))}  # a day without a close is no session
     d = s.daily
     d.path = tmp_path / "closes.json"
-    assert d.get([1]) == {} and real_wait(lambda: d.path.exists()) and d.pending() == 0
+    assert d.get([1]) == {} and real_wait(lambda: readable(d.path)) and d.pending() == 0
     new = sc.DailyCloses(lambda: s.f, d.path)
     assert new.get([1]) == {1: [["2026-12-24", 90], ["2026-12-25", 100]]}
     clock.to(NOW + dt.timedelta(days=1))  # a session has closed since

@@ -1,7 +1,7 @@
 // Baskets: named lists of orders placed together. Filled from the order ticket, the Strategy Builder and Algos;
 // edited and executed in the Baskets tab; an algo rule can execute one.
 import { api, Feed, ltpLimit } from "./api.js";
-import { px, int, el, toast, instLabel, isWhole, isLotQty, pxProblem, orderPxProblem } from "./fmt.js";
+import { px, int, el, toast, instLabel, isWhole, isLotQty, pxProblem, orderPxProblem, sideSelect, sided } from "./fmt.js";
 import { getOrderMode } from "./orders.js";
 import { typing } from "./typing.js";
 
@@ -128,7 +128,7 @@ function chooseBasket(title) {
     name.addEventListener("keydown", (e) => { if (e.key === "Enter") create(); });
     const bg = el("div", { class: "modal-bg", onclick: (e) => { if (e.target === bg) done(null); } },
       el("div", { class: "modal" },
-        el("div", { class: "mh", style: "background:var(--panel-3)" }, el("span", { class: "sym" }, title)),
+        el("div", { class: "mh", style: "background:var(--panel-3)" }, el("span", { class: "sym" }, ...sided(title))),
         el("div", { class: "mb" },
           el("div", { style: "display:flex; gap:8px" }, name, el("button", { class: "btn primary", onclick: create }, "New basket")),
           list.length ? el("div", { class: "muted", style: "font-size:11px" }, "or add to") : null,
@@ -171,6 +171,11 @@ function renderEmpty() {
     "No baskets. Add orders from the order ticket (Add to basket), the Strategy Builder or Algos, or click “+ New basket”."));
 }
 
+const sideCount = (b, side) => {
+  const n = b.items.filter((i) => i.side === side).length;
+  return el("span", { class: n ? `side-${side}` : "" }, `${n} ${side.toLowerCase()}`);
+};
+
 function renderList() {
   const box = document.getElementById("bk-list");
   if (!box) return;
@@ -178,8 +183,7 @@ function renderList() {
   if (!B.list.length) { box.replaceChildren(el("div", { class: "empty" }, "No baskets")); return; }
   box.replaceChildren(...B.list.map((b) => el("div", { class: `algo-card ${b.id === B.sel ? "sel" : ""}`, onclick: () => select(b.id) },
     el("div", { class: "row" }, el("span", { class: "nm" }, b.name)),
-    el("div", { class: "row" }, el("span", { class: "sub" }, `${b.items.length} order(s)` +
-      (b.items.length ? ` · ${b.items.filter((i) => i.side === "BUY").length} buy, ${b.items.filter((i) => i.side === "SELL").length} sell` : ""))))));
+    el("div", { class: "row" }, el("span", { class: "sub" }, `${b.items.length} order(s)`, ...(b.items.length ? [" · ", sideCount(b, "BUY"), ", ", sideCount(b, "SELL")] : []))))));
 }
 
 function select(id) {
@@ -215,7 +219,7 @@ function paintProblems() {
   const box = document.getElementById("bk-block"), bad = B.form ? problems(B.form) : [];
   if (!box) return;
   box.hidden = !bad.length;
-  box.replaceChildren(...(bad.length ? [el("b", {}, "Correct before Save / Execute: "), ...bad.flatMap((b, i) => [i ? el("br") : "", b])] : []));
+  box.replaceChildren(...(bad.length ? [el("b", {}, "Correct before Save / Execute: "), ...bad.flatMap((b, i) => [i ? el("br") : "", ...sided(b)])] : []));
 }
 
 // One click at a time (Save, Execute): a second click while the first is still going does nothing, and the
@@ -318,7 +322,7 @@ function itemRow(f, it, i) {
   if (!products.includes(it.product)) it.product = products[0];
   return el("tr", { dataset: { token: it.token } },
     el("td", { class: "l" }, instLabel(it.inst)),
-    el("td", { class: "l" }, sel("side", ["BUY", "SELL"])),
+    el("td", { class: "l" }, sideSelect(it.side, (s) => { it.side = s; touch(); })),
     el("td", { class: "c" }, lotsIn), el("td", { class: "num q c" }, qtyIn),
     el("td", { class: "l" }, sel("product", products)),
     el("td", { class: "l" }, sel("order_type", TYPES, renderDetail)),

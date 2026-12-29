@@ -349,6 +349,13 @@ table.grid td.l, table.grid th.l { text-align: left; }
 .status.OPEN, .status.TRIGGER { color: var(--warn); border-color: var(--warn-line); }
 .side-BUY { color: var(--side-buy); font-weight: 600; }
 .side-SELL { color: var(--down); font-weight: 600; }
+/* the box a side is picked in: filled with the side's colour, whatever its table or card gives other boxes */
+select.side-pick.BUY { background-color: var(--buy) !important; border-color: var(--buy) !important; color: #fff !important; font-weight: 600; }
+select.side-pick.SELL { background-color: var(--sell) !important; border-color: var(--sell) !important; color: #fff !important; font-weight: 600; }
+select.side-pick:focus-visible { outline: 2px solid var(--text) !important; outline-offset: 1px; }
+.side-pick option { background: var(--panel-2); color: var(--text); }
+.side-pick option[value=BUY] { color: var(--side-buy); font-weight: 600; }
+.side-pick option[value=SELL] { color: var(--down); font-weight: 600; }
 
 /* ---------- algos ---------- */
 .algo-split { flex: 1; min-height: 0; display: grid; grid-template-columns: clamp(180px, var(--al-list-w, clamp(180px, 23%, 300px)), 45%) 5px minmax(0, 1fr); }

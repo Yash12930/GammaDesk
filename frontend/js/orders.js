@@ -1,6 +1,6 @@
 // Order ticket, and the Positions / Orders tabs.
 import { api, Feed, emit, showChart, ltpLimit } from "./api.js";
-import { px, int, cls, signed, el, instLabel, toast, flash, icon, isWhole, orderPxProblem, toTick } from "./fmt.js";
+import { px, int, cls, signed, el, instLabel, toast, flash, icon, isWhole, orderPxProblem, toTick, sideCls } from "./fmt.js";
 import { addToAlgo } from "./algos.js";
 import { addToBasket, marginFor, marginShort } from "./baskets.js";
 import { getShown, showButton, signedPx } from "./show.js";
@@ -377,7 +377,7 @@ function paintPositions() {
     const pnl = el("div", { class: `chg num ${cls(p.pnl)}` }, signed(p.pnl));
     const tok = Number(p.token) || 0;
     if (tok) { addCells(tok, { p, ltp, pnl, pnlClass: "chg num" }); toks.push(tok); }
-    const sub = el("span", {}, el("span", { class: cls(p.qty) }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "closed"), ` @ ${px(p.avg_price)} · ${p.product}`);
+    const sub = el("span", {}, el("span", { class: sideCls(p.qty) }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "closed"), ` @ ${px(p.avg_price)} · ${p.product}`);
     return sideRow(tok, p.symbol, sub, ltp, pnl, positionActions(p, tok));
   }));
   Feed.subscribe(toks);
@@ -422,7 +422,7 @@ function paintPositionsWide() {
     return el("tr", { class: p.qty ? "" : "closed" },
       el("td", { class: "l" }, p.symbol, p.exchange ? el("span", { class: "muted exch" }, p.exchange) : null),
       posShown.product ? el("td", { class: "l" }, tag(p.product)) : null,
-      el("td", { class: `num ${cls(p.qty)}` }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "0"),
+      el("td", { class: `num ${sideCls(p.qty)}` }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "0"),
       posShown.avg ? el("td", { class: "num" }, p.qty ? px(p.avg_price) : "-") : null,
       posShown.ltp ? ltp : null, posShown.pnl ? pnl : null, c.chgAbs, c.chg,
       actsCell(positionActions(p, tok)));

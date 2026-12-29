@@ -48,13 +48,29 @@ export function el(tag, attrs = {}, ...children) {
   return n;
 }
 
+// ---- buy is blue, sell is red ----
+// the class for a signed quantity: long / short
+export const sideCls = (q) => (q > 0 ? "side-BUY" : q < 0 ? "side-SELL" : "");
+// a text with its BUY / SELL (and the quantity after it) and its "held -75", "now +75" coloured, as children for el()
+const SIDED = /(\b(?:BUY|SELL)\b(?: \d[\d,]*)?|(?<=\b(?:held|now) )[+-]\d[\d,]*(?![\d.%]))/;
+export const sided = (text) => String(text).split(SIDED).map((s, i) => (i % 2 ? el("span", { class: /^[B+]/.test(s) ? "side-BUY" : "side-SELL" }, s) : s));
+// the box a side is picked in: it takes the colour of what is picked
+/** @param {string} side @param {(side: any) => void} onpick @param {string[][]} [more] choices after BUY and SELL: [value, label] */
+export function sideSelect(side, onpick, more = []) {
+  const paint = () => { box.className = `side-pick ${box.value}`; };
+  const box = el("select", { onchange: () => { paint(); onpick(box.value); } },
+    ...[["BUY", "BUY"], ["SELL", "SELL"], ...more].map(([v, l]) => el("option", { value: v, selected: v === side }, l)));
+  paint();
+  return box;
+}
+
 // NOTIFY_SECONDS in .env: how long a notification stays; 0 = until it is clicked
 let notifyMs = 7000;
 export const notifyFor = () => notifyMs;
 export function setNotifySeconds(s) { if (Number.isFinite(s) && s >= 0) notifyMs = s * 1000; }
 
 export function toast(msg, kind = "") {
-  const t = el("div", { class: `toast ${kind}`, title: "Click to dismiss", onclick: () => t.remove() }, msg);
+  const t = el("div", { class: `toast ${kind}`, title: "Click to dismiss", onclick: () => t.remove() }, ...[msg].flat().flatMap((m) => (m.nodeType ? m : sided(m))));
   document.getElementById("toasts").append(t);
   if (!notifyMs) return;
   // the time counts from when the page is in view, so nothing goes unseen while another tab is open

@@ -1,7 +1,7 @@
 // The legs table, a leg's order type, and legs from positions or baskets.
 import { Feed, api } from "../api.js";
 import { addToBasket, getBaskets, saveBasketEdits, basketDirty } from "../baskets.js";
-import { el, isWhole, isLotQty, int, toast, pxProblem, toTick, cls, signed } from "../fmt.js";
+import { el, isWhole, isLotQty, int, toast, pxProblem, toTick, cls, signed, sideCls, sideSelect } from "../fmt.js";
 import { underlyings } from "./data.js";
 import { legsEditable, atmText, typeText, LEG_REF, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts, orderProduct } from "./text.js";
 
@@ -20,7 +20,7 @@ export function legsPart(ui) {
       const lot = l.lot_size || 1;
       const own = editable && !(isAlerts && l.held);  // an alert's held leg follows whatever is held: nothing to type
       const side = own
-        ? el("select", { onchange: (e) => { l.side = e.target.value; ui.touch(); ui.paintDraftLegs(); } }, ...["BUY", "SELL"].map((s) => el("option", { selected: s === l.side }, s)))
+        ? sideSelect(l.side, (s) => { l.side = s; ui.touch(); ui.paintDraftLegs(); })
         : el("span", { class: `side-${l.side}` }, l.side);
       // lots and total quantity are both editable and kept in step: type 100 with a lot of 20 and lots becomes 5.
       // Kept as typed: a bad box (lots 2.5, qty off a lot multiple) turns red and blocks Save / Start; never rounded.
@@ -184,7 +184,7 @@ export function legsPart(ui) {
       if (!rows.length) { list.replaceChildren(el("div", { class: "empty" }, "No open positions to add.")); return; }
       list.replaceChildren(...rows.map((p, i) => el("label", { class: "pr" },
         el("input", { type: "checkbox", dataset: { i } }), el("span", {}, p.symbol),
-        el("span", { class: `num ${cls(p.qty)}` }, `${p.qty > 0 ? "+" : ""}${int(p.qty)}`),
+        el("span", { class: `num ${sideCls(p.qty)}` }, `${p.qty > 0 ? "+" : ""}${int(p.qty)}`),
         el("span", { class: `num ${cls(p.pnl)}` }, signed(p.pnl)))));
     }).catch((e) => list.replaceChildren(el("div", { class: "empty" }, e.message)));
 

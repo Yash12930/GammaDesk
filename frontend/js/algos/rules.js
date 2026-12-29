@@ -1,7 +1,7 @@
 // Entry and exit rules: when <formula> is TRUE, then <what you choose>.
 import { api } from "../api.js";
 import { getBaskets } from "../baskets.js";
-import { el, isLotQty, instLabel } from "../fmt.js";
+import { el, isLotQty, instLabel, sideSelect } from "../fmt.js";
 import { typing } from "../typing.js";
 import { ACTIVE, seg, newRule, needTrig, legText } from "./text.js";
 
@@ -117,8 +117,7 @@ export function rulesPart(ui) {
     search.append(q, res);
     if (!x.token) search.hidden = false;
     const row = el("div", { class: "act-row" }, inst, search,
-      el("select", { onchange: (e) => { x.side = e.target.value; check(); ui.touch(); } },
-        ...[["BUY", "BUY"], ["SELL", "SELL"], ["CLOSE", "close position"]].map(([v, l]) => el("option", { value: v, selected: x.side === v }, l))),
+      sideSelect(x.side, (s) => { x.side = s; check(); ui.touch(); }, [["CLOSE", "close position"]]),
       ui.typeCell(x), qty, hint,
       el("button", { class: "act", title: "Remove this order", onclick: () => { r.actions.splice(k, 1); ui.touch(); ui.renderDetail(); } }, "×"));
     check();

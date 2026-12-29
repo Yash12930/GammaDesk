@@ -3,7 +3,7 @@ import { api, Feed } from "../api.js";
 import { el, toast } from "../fmt.js";
 import { qrSvg } from "../qr.js";
 
-let state = { on: false, connected: null }, redraw = null;
+let state = { on: false, connected: null }, redraw = null, news = 0;
 export const phoneOn = () => state.on;
 
 function draw() {
@@ -11,13 +11,14 @@ function draw() {
   document.querySelectorAll(".ph-btn").forEach((b) => { b.textContent = !state.on ? "📱 Phone off" : away ? "📱 Phone not connected" : "📱 Phone on"; b.classList.toggle("off", !state.on); b.classList.toggle("away", away); });
 }
 
-const read = async () => { try { state = await api("/api/phone"); draw(); } catch { /* an older server: off */ } };
+// what the server says now, unless an event told something newer meanwhile
+const read = async () => { const n = news; try { const s = await api("/api/phone"); if (n === news) { state = s; draw(); } } catch { /* an older server: off */ } };
 
 export async function initPhone() {
   document.querySelectorAll(".ph-btn").forEach((b) => b.addEventListener("click", () => setUpPhone()));
   Feed.onEvent((ev) => {
-    if (ev.type === "phone") { state = { on: ev.on, connected: ev.connected }; draw(); redraw?.(); }
-    else if (ev.type === "feed" && ev.connected) read();  // it may have changed meanwhile
+    if (ev.type === "phone") { news++; state = { on: ev.on, connected: ev.connected }; draw(); redraw?.(); }
+    else if (ev.type === "feed" && ev.connected) (redraw || read)();  // it may have changed meanwhile
   });
   draw();
   await read();
@@ -68,7 +69,7 @@ export async function setUpPhone() {
 
     const bg = el("div", { class: "modal-bg", onclick: (e) => { if (e.target === bg) done(); } },
       el("div", { class: "modal" }, el("div", { class: "mh", style: "background:var(--panel-3)" }, el("span", { class: "sym" }, "Ring my phone")), body, foot));
-    redraw = async () => { try { s = await api("/api/phone"); if (bg.isConnected) show(); } catch { /* the next event */ } };
+    redraw = async () => { const n = news; try { const got = await api("/api/phone"); if (n !== news) return; state = s = got; draw(); if (bg.isConnected) show(); } catch { /* the next event */ } };
     document.addEventListener("keydown", esc);
     show();
     document.body.append(bg);

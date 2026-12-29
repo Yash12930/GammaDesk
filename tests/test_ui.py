@@ -431,7 +431,7 @@ def fx(p, both):
             p.type(typed)
             p.until(self.hits, lambda h: h and h[0].startswith(first))
             p.key(key)
-            p.until(lambda: not self.hits() or not self.hits()[0].startswith(first))
+            p.until(self.hits, lambda h: not h or not h[0].startswith(first))
 
         def clear(self): self.op("clear")
         def now(self): return a.when()
@@ -1029,6 +1029,62 @@ def test_a_basket_taken_back(p):
     p.click("#bk-detail", "Execute")
     said = p.until(lambda: next((d for d in p.dialogs if "taken back" in d), None), seconds=25)
     assert "FAILED" in said and "THEN REVERSED" in said and not [x for x in p.server.get("/api/positions") if x["qty"]]
+
+
+# ------------------------------------------------------------------ buy is blue, sell is red
+BLUE, RED = "rgb(42, 125, 225)", "rgb(220, 60, 61)"
+
+
+def test_the_side_box_has_the_colour_of_the_side(p, both):
+    fill = "(()=>{const s=document.querySelector('%s select.side-pick');const c=getComputedStyle(s);return [s.value,c.backgroundColor,c.color]})()"
+    option = "(()=>{const s=document.querySelector('%s select.side-pick');return [...s.options].map(o=>getComputedStyle(o).color)})()"
+    leg, white = f"#{both.d}-legs", "rgb(255, 255, 255)"
+    both.new().add()
+    for theme in ("dark", "light"):
+        p.js("document.querySelector('#theme-pick [data-t=%s]').click()" % theme)
+        for side, colour in (("SELL", RED), ("BUY", BLUE)):
+            both.cell(0, "select.side-pick", side)
+            assert p.js(fill % leg) == [side, colour, white]
+        assert len(set(p.js(option % leg))) == 2  # the open list: each in its own
+    if both.d == "al":
+        both.btn("+ Add exit rule").rule("LTP(NIFTY) > 1", then="orders")
+        card = f"{both.box} .rule-card"
+        p.until(f"!!document.querySelector('{card} select.side-pick')")
+        plain = "getComputedStyle(document.querySelector('%s .act-row select:not(.side-pick)')).backgroundColor" % card
+        for side, colour in (("SELL", RED), ("BUY", BLUE), ("CLOSE", p.js(plain))):
+            p.js("T.set(document.querySelector('%s select.side-pick'),%s)" % (card, browser.json.dumps(side)))
+            assert p.js(fill % card)[:2] == [side, colour]
+    else:
+        both.rule("LTP(NIFTY) > 1")
+    both.cell(0, "select.side-pick", "SELL")
+    both.save()
+    p.open(fresh=False), both.open()
+    p.until(f"!!document.querySelector('{leg} select.side-pick')")
+    assert p.js(fill % leg)[:2] == ["SELL", RED]
+
+
+def test_the_sides_in_a_text(p):
+    said = lambda t: p.js("import('/js/fmt.js').then(m=>m.sided(%s).filter(x=>x.nodeType).map(x=>[x.className,x.innerText??x.textContent]))", t)
+    assert said("held -75 · SELL 1,300 at entry") == [["side-SELL", "-75"], ["side-SELL", "SELL 1,300"]]
+    assert said("open · now +150; BUYBACK, now -2.50%, P&L -75") == [["side-BUY", "+150"]]
+
+
+def test_the_sides_colours_elsewhere(p):
+    i, j = (next(x for x in p.server.get("/api/search", q=q, options="true") if x["tradable"]) for q in ("NIFTY 26000 CE", "NIFTY 26300 CE"))
+    it = lambda x, side: {"token": x["token"], "side": side, "qty": 65, "product": "NRML", "order_type": "MARKET"}
+    p.server.post("/api/baskets", {"name": "spread", "items": [it(i, "BUY"), it(j, "SELL")]})
+    order(p, i), order(p, j, "SELL")
+    p.tab("baskets"), p.until("T.all('#bk-items tbody tr').length", 2)
+    assert p.js("T.all('#bk-items select.side-pick').map(s=>getComputedStyle(s).backgroundColor)") == [BLUE, RED]
+    p.js("T.set(T.all('#bk-items select.side-pick')[0],'SELL')")
+    assert p.js("getComputedStyle(T.all('#bk-items select.side-pick')[0]).backgroundColor") == RED
+    assert p.js("T.all('#bk-list .sub span').map(s=>[s.className,s.innerText])") == [["side-BUY", "1 buy"], ["side-SELL", "1 sell"]]
+    p.set("#bk-items .qty-in", "7")
+    p.until("T.all('#bk-block span').map(s=>[s.className,s.innerText])", [["side-SELL", "SELL"]])
+    p.focus("#bk-items select.side-pick"), p.key("Tab"), p.js("T.all('#bk-items select.side-pick')[1].focus({focusVisible:true})")
+    assert p.js("getComputedStyle(document.activeElement).outlineStyle") == "solid"
+    p.tab("positions")
+    p.until("T.all('#pos-body .side-BUY').map(s=>s.innerText)", ["+65"]), p.until("T.all('#pos-body .side-SELL').map(s=>s.innerText)", ["-65"])
 
 
 # ------------------------------------------------------------------ Movers, the watchlist, the option chain
@@ -1797,7 +1853,8 @@ def test_not_enough_margin_is_said_everywhere(p):
     p.tab("baskets"), p.click("#bk-new"), p.until("T.all('#bk-detail input').length")
     p.focus("#bk-detail input[placeholder^=Add]"), p.type("NIFTY 26000 CE")
     p.until("T.all('#bk-detail .pr').length&&T.all('#bk-detail .pr')[0].innerText.includes('26000 CE')"), p.click("#bk-detail .pr", "S")
-    assert "short by ₹15,000.00" in p.until(lambda: p.text("#bk-margin"), lambda t: "short" in t) and "without hedge benefit" in p.text("#bk-margin") and "charges" in p.text("#bk-margin")
+    t = p.until(lambda: p.text("#bk-margin"), lambda t: "short" in t)  # read once: it is painted again after each change
+    assert "short by ₹15,000.00" in t and "without hedge benefit" in t and "charges" in t
     p.answer = False
     p.click("#bk-detail", "Execute")
     assert "NOT ENOUGH MARGIN: short by ₹15,000.00" in p.until(lambda: p.dialogs and p.dialogs[-1]) and not p.server.get("/api/orders")

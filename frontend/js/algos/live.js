@@ -1,6 +1,6 @@
 // Prices, P&L and states painted onto the page without redrawing it.
 import { api, Feed } from "../api.js";
-import { px, signed, cls, el } from "../fmt.js";
+import { px, signed, cls, el, sided } from "../fmt.js";
 import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, entryText } from "./text.js";
 
 /** @param {Ui} ui @returns {LivePart} */
@@ -50,12 +50,12 @@ export function livePart(ui) {
       }
       if (l.adjusting) { label = "ordering"; why = `${sideQty(l.adjust)} sent`; }
       if (l.adjusted && l.status === "open") { label = `open · now ${signedQty(l.qty)}`; why = `${signedQty(l.qty)} @ ${px(l.entry_price)}`; }
-      s.textContent = label;
+      if (s.textContent !== label) s.replaceChildren(...sided(label));
       s.title = why + (l.note ? `\n${l.note}` : "");
       s.className = `l lst ${tone}`;
     }
     const log = $("log");
-    if (log) log.replaceChildren(...(a.log.length ? a.log.map((e) => el("div", { class: `e ${e.level}` }, el("span", { class: "muted" }, e.time), el("span", {}, e.msg)))
+    if (log) log.replaceChildren(...(a.log.length ? a.log.map((e) => el("div", { class: `e ${e.level}` }, el("span", { class: "muted" }, e.time), el("span", {}, ...sided(e.msg))))
       : [el("div", { class: "muted" }, "Nothing yet")]));
   }
 
@@ -116,7 +116,8 @@ export function livePart(ui) {
       const bad = ui.legProblem(l, f.mode);
       const [label, why, tone] = bad ? ["correct it", bad, "down"] : draftStatus(l);
       const st = tr.querySelector('[data-c="status"]');
-      st.textContent = label; st.title = why; st.className = `l lst ${tone}`;
+      if (st.textContent !== label) st.replaceChildren(...sided(label));
+      st.title = why; st.className = `l lst ${tone}`;
       if (tone === "down" && !bad) blocked.push(`${l.symbol}: ${why}`);
     }
     if (!ACTIVE.includes(a?.state)) {
