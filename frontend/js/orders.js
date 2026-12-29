@@ -194,7 +194,7 @@ export function openTicket(inst, side = "BUY", opts = {}) {
 
 // ---- sidebar: positions and orders ----
 const inst = (token) => api(`/api/instrument/${token}`);
-const withInst = (token, fn) => async (e) => {
+export const withInst = (token, fn) => async (e) => {
   e.stopPropagation();
   try { fn(await inst(token)); } catch (err) { toast(err.message, "err"); }
 };

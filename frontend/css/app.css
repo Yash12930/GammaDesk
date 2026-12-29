@@ -316,10 +316,10 @@ table.grid tr:hover td { background: var(--row-hover); }
 .mv-bar { flex-wrap: wrap; gap: 4px 6px; }
 #mv-status { padding: 2px 10px; font-size: 12px; border-bottom: 1px solid var(--border); }
 #mv-status.warn { color: var(--warn); }
-#mv-table tr.click { cursor: pointer; }
-#mv-table tr.click:hover td { background: var(--panel-2); }
-#mv-table td.acts { white-space: nowrap; text-align: right; }
-#mv-table td.acts .act { margin-left: 4px; }
+:is(#mv-table, #an-bu-table) tr.click { cursor: pointer; }
+:is(#mv-table, #an-bu-table) tr.click:hover td { background: var(--panel-2); }
+:is(#mv-table, #an-bu-table) td.acts { white-space: nowrap; text-align: right; }
+:is(#mv-table, #an-bu-table) td.acts .act { margin-left: 4px; }
 .holdings { display: grid; grid-template-rows: auto auto 1fr; flex: 1; min-height: 0; }
 .holdings .panel-head { display: flex; align-items: center; gap: 8px; padding: 3px 10px; border-bottom: 1px solid var(--border); background: var(--panel); }
 .holdings .panel-head h3 { margin: 0; font-size: 12px; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); }

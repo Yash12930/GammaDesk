@@ -1,8 +1,10 @@
 // Analytics tab: OI by strike and its change, OI / PCR / max pain through the session, IV smile and term structure,
 // futures long / short buildup.
-import { api, query } from "./api.js";
+import { api, query, showChart } from "./api.js";
 import { px, el, expiryLabel, toast, fixed } from "./fmt.js";
 import { Chart, PALETTE, compactNum } from "./charts.js";
+import { openTicket, withInst } from "./orders.js";
+import { addToActive } from "./watchlist.js";
 import { getShown, showButton, signedPx } from "./show.js";
 
 const BU_OPTS = [
@@ -415,7 +417,7 @@ function renderBuildup() {
   });
   const head = el("tr", {}, ...cols.map(([k, label, cls]) => el("th", {
     class: `${cls || ""} sortable`, title: "Sort", onclick: () => { A.sort = [k, A.sort[0] === k ? -A.sort[1] : -1]; renderBuildup(); },
-  }, label + (k === key ? (dir > 0 ? " ▲" : " ▼") : ""))));
+  }, label + (k === key ? (dir > 0 ? " ▲" : " ▼") : ""))), el("th"));
   const cls = (v) => (v == null ? "" : v >= 0 ? "up" : "down");
   const waiting = (r) => (r.prev_oi == null ? (d.loading ? "…" : "-") : null);
   const td = {
@@ -428,6 +430,10 @@ function renderBuildup() {
     oi_change_pct: (r) => el("td", { class: `num ${cls(r.oi_change_pct)}` }, waiting(r) ?? signedPct(r.oi_change_pct)),
     buildup: (r) => el("td", { class: "l" }, r.buildup || "-"),
   };
-  $("an-bu-table").replaceChildren(head, ...rows.map((r) => el("tr", {}, ...cols.map(([k]) => td[k](r)))));
+  $("an-bu-table").replaceChildren(head, ...rows.map((r) => el("tr", { class: "click", title: "Open chart", onclick: withInst(r.token, showChart) }, ...cols.map(([k]) => td[k](r)),
+    el("td", { class: "acts" },
+      el("button", { class: "act b", title: "Buy", onclick: withInst(r.token, (i) => openTicket(i, "BUY")) }, "B"),
+      el("button", { class: "act s", title: "Sell", onclick: withInst(r.token, (i) => openTicket(i, "SELL")) }, "S"),
+      el("button", { class: "act", title: "Add to the open watchlist", onclick: withInst(r.token, addToActive) }, "+")))));
 }
 

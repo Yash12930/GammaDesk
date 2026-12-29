@@ -1976,6 +1976,23 @@ def test_analytics_numbers(p):
     p.click("#an-bu-table th"), p.until(names, lambda n: n == sorted(n, reverse=True)), p.click("#an-bu-table th"), p.until(names, lambda n: n == sorted(n))
 
 
+def test_a_future_from_the_buildup(p):
+    p.tab("analytics"), p.click("#an-mode", "Futures"), p.click("#an-buildup", "Indices")
+    row = "T.all('#an-bu-table tr.click').find(r=>r.cells[0].innerText==='BANKNIFTY')"
+    p.until(f"!!{row}")
+    sym = p.js(row + ".cells[0].title")
+    for act, side in ((".act.b", "BUY"), (".act.s", "SELL")):
+        p.js(f"{row}.querySelector('{act}').click()")
+        assert f"{side} 1 lot(s)" in p.until(TICKET, lambda t: t and t["price"])["text"] and "BANKNIFTY" in p.text(".modal .sym")
+        p.key("Escape"), p.until("!document.querySelector('.modal')")
+    add = row + ".querySelector('[title^=\"Add to\"]').click()"
+    p.js(add), p.toast("Added")
+    assert any(i["instrument"]["symbol"] == sym for w in p.server.get("/api/watchlists") for i in w["items"])
+    assert p.js("document.getElementById('view-analytics').classList.contains('active')")  # a button doesn't open the chart too
+    p.js(row + ".cells[1].click()")
+    p.until("document.getElementById('view-chart').classList.contains('active')"), p.until(lambda: "BANKNIFTY" in p.text("#view-chart"))
+
+
 # ------------------------------------------------------------------ Pairs
 def test_pairs_figures(p):
     """Ratio, mean, Z-score and correlation against sums done here."""
