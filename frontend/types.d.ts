@@ -63,7 +63,7 @@ interface AlgoRule extends FormRule { times: number; fired: number; armed: boole
 interface LogLine { time: string; msg: string; level: string; notify?: string }
 
 interface Algo {
-  id: string; state: AlgoState; created: number; started: number | null; ended: number | null; name: string; description: string;
+  id: string; state: AlgoState; created: number; started: number | null; ended: number | null; name: string; description: string; phone: boolean;
   mode: "enter" | "watch"; product: string; legs: AlgoLeg[]; rules: AlgoRule[]; entry_rules: AlgoRule[]; entry_join: "or" | "and"; exit_join: "or" | "and";
   log: LogLine[]; orders: object[]; pnl: number; peak: number | null; low: number | null; realised: number; exit_reason: string | null;
   sending?: string; seq: number;
@@ -81,7 +81,7 @@ interface FormLeg {
 }
 
 interface Form {
-  id: string | null; name: string; description: string; mode: "enter" | "watch"; product: string; legs: FormLeg[]; rules: FormRule[]; entry_rules: FormRule[];
+  id: string | null; name: string; description: string; phone: boolean; mode: "enter" | "watch"; product: string; legs: FormLeg[]; rules: FormRule[]; entry_rules: FormRule[];
   entry_join: "or" | "and"; exit_join: "or" | "and";
 }
 

@@ -7,6 +7,7 @@ import shutil
 from datetime import datetime
 from typing import Optional
 
+from .. import phone
 from ..greeks import IST
 from .common import ACTIVE, log
 from .migrate import migrate
@@ -90,14 +91,23 @@ class Store:
 
     def _log(self, a: dict, msg: str, level: str = "info", save: bool = True, notify: Optional[str] = None) -> None:
         """notify tags what the page should make noise about: condition (a rule was met), order (an order was
-        sent), fill (an order filled) or error. Errors are always notified."""
+        sent), fill (an order filled), error or phone (it could not be rung). Errors are always notified.
+        A rule met and an error also ring the phone, if the algo is set to."""
+        kind = notify or ("error" if level == "error" else None)
         entry = {"time": datetime.now(IST).strftime("%H:%M:%S"), "msg": msg, "level": level}
         a["log"] = ([entry] + a.get("log", []))[:200]
         log.info("algo %s%s: %s", "[paper] " if self.desk == "paper" else "", a.get("name"), msg)
         try:
             self.hub.event({"type": "algo_log", "desk": self.desk, "id": a["id"], "name": a.get("name"), "entry": entry,
-                            "notify": notify or ("error" if level == "error" else None)})
+                            "notify": kind})
         except Exception:
             log.exception("algo log event")
+        if a.get("phone") and kind in ("condition", "error"):
+            phone.ring(f"{a.get('name')}{' (paper)' if self.desk == 'paper' else ''}", msg, lambda why: self._not_rung(a, why))
         if save:
             self._save()
+
+    def _not_rung(self, a: dict, why: str) -> None:
+        with self.lock:
+            if any(x is a for x in self.algos):
+                self._log(a, f"Phone not rung: {why}", "warn", notify="phone")

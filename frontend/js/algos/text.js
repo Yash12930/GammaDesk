@@ -100,7 +100,7 @@ export const ruleForm = (r) => ({ name: r.name, when: r.when, then: r.then, time
 /** @param {Algo} a */
 export function toForm(a) {
   return {
-    id: a.id, name: a.name, description: a.description || "", mode: a.mode, product: a.product,
+    id: a.id, name: a.name, description: a.description || "", phone: !!a.phone, mode: a.mode, product: a.product,
     // srv: its place in the saved algo
     legs: a.legs.map((l, srv) => ({ srv, atm: l.atm ? { ...l.atm } : null, atm_strike: l.atm_strike ?? null, name: l.name, expiry: l.expiry, strike: l.strike, token: l.token, symbol: l.symbol, side: l.side, lots: l.lots, lot_size: l.lot_size, kind: l.kind, exchange: l.exchange, multiplier: l.multiplier || 1, held: !!l.held, max_qty: l.max_qty || null, tick_size: l.tick_size || null,
       order_type: l.order_type || "MARKET", price: l.price || 0, trigger_price: l.trigger_price || 0 })),

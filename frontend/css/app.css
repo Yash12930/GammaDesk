@@ -497,7 +497,11 @@ td > .lg-what .lg-sym:not(.muted) { font-size: inherit; }
 .toast { background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--accent); padding: 9px 12px; border-radius: 4px; min-width: 260px; max-width: 420px; box-shadow: 0 8px 24px var(--shadow); cursor: pointer; }
 .toast.err { border-left-color: var(--down); }
 .toast.ok { border-left-color: var(--up); }
-.snd-btn.off { color: var(--faint); }
+.snd-btn.off, .ph-btn.off { color: var(--faint); }
+.modal .ph-topic { font-size: 14px; font-family: ui-monospace, Consolas, monospace; }
+.modal .help { font-size: 12px; color: var(--muted); }
+.modal .ph-steps { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
+.ad-phone { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); cursor: pointer; width: 100%; box-sizing: border-box; }
 td.lst { cursor: help; white-space: nowrap; }
 input.qty-in { width: 78px; }
 input.qty-in.bad, input.bad { border-color: var(--down); color: var(--down); }

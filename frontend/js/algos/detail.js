@@ -1,6 +1,7 @@
 // The editor on the right: header, description, order settings, then the legs and rules.
 import { Feed } from "../api.js";
 import { el } from "../fmt.js";
+import { phoneTopic, setUpPhone } from "./phone.js";
 import { resumable, ACTIVE, canSquare, forceOptions, typeLocked, deliveryProducts } from "./text.js";
 
 /** @param {Ui} ui @returns {DetailPart} */
@@ -29,7 +30,7 @@ export function detailPart(ui) {
       el("div", { class: "ad-head" }, name, el("span", { class: `st ${state}`, "data-live": "state" }, a ? ui.stateText(a) : "unsaved"), el("div", { class: "spacer" }), ...btns),
     ];
     if (a && state !== "draft") parts.push(el("div", { class: "live", id: `${P}-live` }));
-    parts.push(secDesc(f));
+    parts.push(secDesc(f), secPhone(f));
     if (isAlerts) parts.push(ui.secLegs(f, a), ui.secRules(f, "rules"));
     else parts.push(secMode(f, a), ui.secLegs(f, a), ui.secRules(f, "entry_rules"), ui.secRules(f, "rules"));
     if (a) parts.push(el("div", { class: "ad-sec" }, el("h3", {}, "Activity"), el("div", { class: "alog", id: `${P}-log` })));
@@ -52,6 +53,17 @@ export function detailPart(ui) {
     return el("details", { class: "ad-desc", open: !!A.descOpen, ontoggle: (e) => { if (e.target.isConnected) A.descOpen = e.target.open; } },
       el("summary", {}, "Description", line),
       el("textarea", { maxlength: "2000", placeholder: "Optional", oninput: (e) => { f.description = e.target.value; line.textContent = f.description; ui.touch(); } }, f.description));
+  }
+
+  // ticked with no phone set up yet: that comes first
+  /** @param {Form} f */
+  function secPhone(f) {
+    return el("label", { class: "ad-phone", title: "When a rule is met or something fails" },
+      el("input", { type: "checkbox", checked: f.phone, onchange: async (e) => {
+        const box = e.target;
+        if (box.checked && !phoneTopic() && !(await setUpPhone())) { box.checked = false; return; }
+        if (f.phone !== box.checked) { f.phone = box.checked; ui.touch(); }
+      } }), "Ring my phone");
   }
 
   /** @param {Form} f @param {Algo} a */

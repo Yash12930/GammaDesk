@@ -65,6 +65,7 @@ To try the UI with no API keys, set `DATA_PROVIDER=mock` in `.env`. All prices a
 | `SCAN_INTERVAL` | seconds (default `10`) | How often the Movers scanner samples prices over REST, behind its live stream |
 | `SCAN_MAX_MINUTES` | minutes (default `60`) | How far back Movers keeps every sample; older ones, up to a day, are kept one a minute |
 | `NOTIFY_SECONDS` | seconds (default `7`) | How long a notification stays, counted from when the page is in view. `0`: until clicked |
+| `NTFY_SERVER` | address (default `https://ntfy.sh`) | The ntfy server that rings the phone (see Alerts) |
 | `PAPER_PORT` | port (default `8001`, `0` = off) | When `BROKER` isn't `paper`, a paper desk on this port (see below) |
 | `DATA_DIR` | folder (default `data`) | Where the Kite login, watchlists, paper orders and algos are saved |
 
@@ -191,7 +192,7 @@ Instruments can be written as `NIFTY`, `SENSEX`, `RELIANCE` (NSE), `BSE:RELIANCE
 
 ### Alerts
 
-The **Alerts** tab has the algos' rules and formulas, but a TRUE rule only notifies: a message, a chime, and a desktop notification when the page isn't in front. No order is ever sent, and an alert can't be turned into an algo. The server checks the rules every second, also with the page closed; notifications need the page open in a browser (the alert's Activity log keeps every one).
+The **Alerts** tab has the algos' rules and formulas, but a TRUE rule only notifies: a message, a chime, and a desktop notification when the page isn't in front. No order is ever sent, and an alert can't be turned into an algo. The server checks the rules every second, also with the page closed; notifications need the page open in a browser, except **Ring my phone** (the alert's Activity log keeps every one).
 
 - **+ New alert**, write the rule, **Start**. Rules are joined by OR (each notifies on its own) or AND (one notification when all are TRUE).
 - **notify up to N time(s)**: after notifying, a rule waits for its condition to go FALSE before it can notify again. The alert is done once every rule has used its times, or after a rule set to **then stop the alert**. **Start** arms it again.
@@ -207,6 +208,12 @@ Watch-only algos from before are in this tab.
 - **Order failed or refused:** a low buzz, with an error message.
 
 **🔔 Sound on / 🔕 Sound off** in the Algos and Alerts toolbars turns them off and on; turning them on plays a sample. Browsers only allow sound after you've clicked somewhere on the page once.
+
+**Phone.** An alert or algo with **Ring my phone** ticked sends a top-priority message to the [ntfy](https://ntfy.sh) app when a rule is met or something fails, also with the page closed. The server has to be running and online.
+- **📱 Phone** in the Algos and Alerts toolbars sets the ntfy topic: subscribe to the same topic in the app. **Send test** sends to the topic in the box.
+- **Android:** with **Settings → Keep alerting for highest priority** on in the ntfy app, it rings until dismissed. The iPhone app has no such setting: it notifies once.
+- The message holds the name and the log line (formula, orders). It goes through `NTFY_SERVER`, and anyone who knows the topic can read it. The topic is kept in `data/phone.json`.
+- If ntfy can't be reached it is tried 3 more times, over about 45 seconds; then the page and the log say the phone wasn't rung.
 
 **Older algos** are converted on load: the old entry types and built-in exit rules become the formulas above, joined by OR. The per-leg stop and the group A vs B rule no longer exist; the algo's log says when one was dropped.
 

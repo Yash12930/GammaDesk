@@ -766,6 +766,51 @@ def test_the_description_is_white_in_the_light_theme(p, both):
     assert bg() == "rgb(255, 255, 255)" != dark
 
 
+# ------------------------------------------------------------------ the phone
+RING = "document.querySelector('%s .ad-phone input')"
+
+
+def test_the_phone_is_set_up_and_rings_for_a_ticked_one_only(p, both):
+    ring, shut = RING % both.box, "!document.querySelector('.modal')"
+    rung = lambda: p.server.get("/test/ntfy")
+    both.new()
+    assert p.text(f"#view-{both.view} .ph-btn") == "📱 Phone off" and not p.js(ring + ".checked")
+    p.js(ring + ".click()"), p.until("!!document.querySelector('.ph-topic')")  # nothing set up yet
+    first = p.js("document.querySelector('.ph-topic').value")
+    assert first.startswith("desk-") and len(first) == 17
+    p.click(".modal", "Cancel"), p.until(shut)
+    assert not p.js(ring + ".checked")
+    p.js(ring + ".click()"), p.until("!!document.querySelector('.ph-topic')")
+    for bad, why in (("my phone", "letters, digits"), ("", "no ntfy topic"), ("refused", "forbidden")):
+        p.set(".ph-topic", bad), p.click(".modal", "Send test")
+        p.until("document.querySelector('.modal .err').innerText", lambda t: why in t)
+    p.set(".ph-topic", "https://ntfy.sh/mine-1"), p.click(".modal", "Send test")
+    p.until("document.querySelector('.modal .err').innerText", lambda t: t.startswith("Sent"))
+    assert [(r["topic"], r["priority"]) for r in rung()] == [("mine-1", 5)]
+    p.click(".modal", "Save"), p.until(shut)
+    assert p.js(ring + ".checked") and p.text(f"#view-{both.view} .ph-btn") == "📱 Phone on" and both.fits()
+    both.rule("1=1") if both.noun == "alert" else both.add().btn("+ Add entry rule").rule("1=1", then="enter")
+    both.start(), both.state("done")
+    p.until(lambda: len(rung()), lambda n: n == 2)
+    assert rung()[-1]["title"] == f"New {both.noun} 1" and "TRUE" in rung()[-1]["message"]
+    assert both.saved()[0]["phone"] and p.js(ring + ".checked")
+    p.js(ring + ".click()"), both.save(), both.start(), both.state("done")
+    assert len(rung()) == 2 and not both.saved()[0]["phone"]
+    p.click(f"#view-{both.view} .ph-btn"), p.until("document.querySelector('.ph-topic')?.value", lambda t: t == "mine-1")
+    p.click(".modal", "Turn off"), p.until(shut)
+    assert p.text(f"#view-{both.view} .ph-btn") == "📱 Phone off"
+
+
+def test_the_page_says_when_the_phone_could_not_be_rung(p):
+    a = Panel(p, True)
+    p.server.call("PUT", "/api/phone", {"topic": "refused"})
+    p.open()
+    a.new().rule("1=1"), p.until("document.querySelector('.ph-btn').textContent.endsWith('on')")
+    p.js(RING % a.box + ".click()")
+    a.start(), p.toast("Phone not rung: ntfy refused it: forbidden")
+    p.until(a.log, lambda t: "Phone not rung" in t)
+
+
 # ------------------------------------------------------------------ positions and baskets
 def buy(p, q, side="BUY", lots=1):
     i = next(x for x in p.server.get("/api/search", q=q, options="true") if x["tradable"])

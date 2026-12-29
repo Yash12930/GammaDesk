@@ -5,6 +5,7 @@
 //   A part is a function of the tab's shared state ui and gives its functions back; ui.name() is another part's.
 import { notify, drawSound } from "./algos/notify.js";
 import { makePanel } from "./algos/panel.js";
+import { initPhone } from "./algos/phone.js";
 import { api, Feed } from "./api.js";
 import { loadBaskets } from "./baskets.js";
 import { setSoundOn, soundOn, play } from "./sound.js";
@@ -22,6 +23,7 @@ export async function initAlgos() {
   });
   document.querySelectorAll(".snd-btn").forEach((b) => b.addEventListener("click", () => { setSoundOn(!soundOn()); drawSound(); if (soundOn()) play("condition", true); }));
   drawSound();
+  initPhone();
   await loadBaskets();  // for rules that execute a basket
   await Promise.all([algos.init(), alerts.init()]);
 }

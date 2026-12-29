@@ -18,7 +18,7 @@ from fastapi.responses import RedirectResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from . import baskets, config, strategies, watchlists
+from . import baskets, config, phone, strategies, watchlists
 from . import forward as fwdmod
 from .analytics import Analytics
 from .batch import Batch, NothingSent, Refused, Unclear
@@ -120,6 +120,7 @@ def _close() -> None:
             n = sum(l["status"] in ("open", "entering", "exiting") for l in a["legs"])
             log.warning("%s%s %s is still active%s: not watched until the next start", "[paper] " if d.paper else "",
                         "alert" if a["mode"] == "watch" else "algo", a["name"], f" with {n} open leg(s)" if n and a["mode"] != "watch" else "")
+    phone.close()
     for p in providers.values():
         try:
             p.stop()
@@ -1266,6 +1267,34 @@ def expr_test(body: ExprIn, request: Request):
 @app.get("/api/expr/functions")
 def expr_functions():
     return function_reference()
+
+
+# -- phone ------------------------------------------------------------------
+class PhoneIn(BaseModel):
+    topic: str = ""
+
+
+def _phone_call(fn, *args):
+    try:
+        return fn(*args)
+    except phone.PhoneError as e:
+        raise HTTPException(400, str(e))
+
+
+@app.get("/api/phone")
+def phone_get():
+    return phone.settings()
+
+
+@app.put("/api/phone")
+def phone_put(body: PhoneIn):
+    return _phone_call(phone.set_topic, body.topic)
+
+
+@app.post("/api/phone/test")
+def phone_test(body: PhoneIn):
+    _phone_call(lambda: phone.send(phone.clean_topic(body.topic), "Gamma Desk", "Test: your phone is set up"))
+    return {"ok": True}
 
 
 # -- websocket ----------------------------------------------------------------

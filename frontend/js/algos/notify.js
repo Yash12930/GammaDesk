@@ -6,8 +6,9 @@ import { play, soundOn } from "../sound.js";
 //   condition: a rule / entry condition was met -> chime, message, desktop notification
 //   order / fill: an order was sent / filled   -> beep or ping, short message
 //   error: an order failed or was refused       -> buzz, error message, desktop notification
+//   phone: the phone could not be rung          -> as error
 export function notify(ev) {
-  const kind = ev.notify, msg = ev.entry.msg;
+  const kind = ev.notify === "phone" ? "error" : ev.notify, msg = ev.entry.msg;
   if (!kind) return;
   play(kind);
   if (kind === "condition") toast([el("b", {}, ev.name), el("div", {}, msg)], "alert");

@@ -141,9 +141,17 @@ def files(w, monkeypatch, tmp_path):
     monkeypatch.setattr(w.feed, "daily_files", True, raising=False)
     stamp = lambda d: int(dt.datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
     monkeypatch.setattr(w.feed, "candles", lambda *a: [{"time": stamp(d), "close": 1} for d in DAYS + [NOW.date()]])
-    f = dayfiles.DayFiles(lambda: w.feed, tmp_path / "nse")
+    over = []
+
+    class Files(dayfiles.DayFiles):
+        def _build(self):  # its thread outlives the test: it then does nothing, or it would ask the next test's NSE
+            if not over:
+                super()._build()
+    monkeypatch.setattr(dayfiles, "DayFiles", Files)
+    f = Files(lambda: w.feed, tmp_path / "nse")
     f.web, f.asked_days = web, asked
-    return f
+    yield f
+    over.append(True)
 
 
 def test_the_table(files):

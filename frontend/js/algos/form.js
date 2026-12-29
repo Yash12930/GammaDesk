@@ -14,7 +14,7 @@ export function formPart(ui) {
   function newAlgo() {
     if (A.dirty && !confirm("Discard unsaved changes?")) return;
     A.sel = null; A.dirty = true; A.picker = null; A.descOpen = false;
-    A.form = { id: null, name: newName(), description: "", mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or" };
+    A.form = { id: null, name: newName(), description: "", phone: false, mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or" };
     ui.renderList();
     ui.renderDetail();
   }
@@ -121,7 +121,7 @@ export function formPart(ui) {
 
   function payload() {
     const f = A.form;
-    const body = { name: f.name, description: f.description, mode: f.mode, product: f.product };
+    const body = { name: f.name, description: f.description, phone: f.phone, mode: f.mode, product: f.product };
     if (!ACTIVE.includes(ui.current()?.state)) {
       const out = (r, then) => ({ name: r.name, when: r.when, then, times: Number(r.times), stop: !!r.stop, basket: then === "basket" ? r.basket : "",
         actions: then === "orders" ? r.actions.map((x) => ({ token: Number(x.token), leg: x.leg ?? null, side: x.side, qty: x.side === "CLOSE" ? 0 : Number(x.qty),
@@ -145,6 +145,7 @@ export function formPart(ui) {
       const lost = (body.legs || []).flatMap((l, i) => ((a.legs[i]?.order_type || "MARKET") !== l.order_type ? [a.legs[i]?.symbol || `leg ${i + 1}`] : []));
       if ((body.legs || []).some((l, i) => l.atm && l.atm.op !== a.legs[i]?.atm?.op || l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM / LTP. Restart the server: it is running older code.", "err");
       if (body.description.trim() && !a.description) toast("Saved, but the server didn't keep the description. Restart the server: it is running older code.", "err");
+      if (body.phone && !a.phone) toast("Saved, but the server didn't keep Ring my phone. Restart the server: it is running older code.", "err");
       if (lost.length) toast(`Saved, but the server didn't keep the order type of ${lost.join(", ")}. Restart the server: it is running older code.`, "err");
       ui.upsert(a);
       A.sel = a.id; A.form = toForm(a); A.dirty = false;
