@@ -215,7 +215,7 @@ def test_margin_without_kite(w, client):
 @pytest.mark.parametrize("url", ["/api/status", "/api/search?q=NIFTY", "/api/search?q=NIFTY&options=true&expiry=2026-12-29", "/api/spot", "/api/quotes?tokens=1,2,x,99999999", "/api/candles?token=1", "/api/candles?token=1&interval=1W",
                                  "/api/pair?a=TCS|EQ&b=INFY|EQ", "/api/pair?a=TCS|EQ&b=INFY|EQ&interval=1W", "/api/pair?a=TCS|EQ&b=TCS|EQ&interval=5m", "/api/underlyings", "/api/expiries", "/api/expiries?underlying=NOPE",
                                  "/api/contracts?name=nifty&expiry=2026-12-29", "/api/optionchain", "/api/optionchain?strikes=0", "/api/optionchain?underlying=CRUDEOIL", "/api/optionchain?expiry=2027-01-05&strikes=2",
-                                 "/api/analytics/oi", "/api/analytics/buildup", "/api/analytics/vol", "/api/fno", "/api/watchlists", "/api/baskets", "/api/strategies", "/api/strategies/pnl", "/api/orders", "/api/positions",
+                                 "/api/analytics/combo?legs=1:1,1:-2", "/api/analytics/oi", "/api/analytics/buildup", "/api/analytics/vol", "/api/fno", "/api/watchlists", "/api/baskets", "/api/strategies", "/api/strategies/pnl", "/api/orders", "/api/positions",
                                  "/api/holdings", "/api/scanner", "/api/scanner/universes", "/api/algos", "/api/expr/functions", "/api/atm?name=NIFTY&kind=CE&steps=-2", "/", "/js/app.js"])
 def test_reads(w, client, url):
     r = client.get(url)
@@ -226,7 +226,8 @@ def test_reads(w, client, url):
 @pytest.mark.parametrize("url,code", [("/api/search?q=NIFTY&expiry=x", 400), ("/api/search?q=NIFTY 2026-13-45", 200), ("/api/instrument/99999999", 404), ("/api/spot?underlying=NOPE", 404), ("/api/candles?token=1&interval=7m", 400),
                                       ("/api/candles?token=99999999", 404), ("/api/pair?a=NOPE|EQ&b=TCS|EQ", 404), ("/api/pair?a=TCS|EQ&b=INFY|EQ&interval=x", 400), ("/api/contracts?name=NOPE", 404), ("/api/contracts?name=NIFTY&expiry=x", 400),
                                       ("/api/optionchain?expiry=x", 400), ("/api/optionchain?expiry=2026-12-30", 404), ("/api/optionchain?underlying=NOPE", 404), ("/api/analytics/oi?expiry=x", 400), ("/api/analytics/buildup?segment=x", 400),
-                                      ("/api/analytics/vol?smile=x", 400), ("/api/atm?name=NIFTY&kind=XX", 400), ("/api/atm?name=NOPE&kind=CE", 400), ("/api/scanner?universe=x", 400), ("/api/quotes?tokens=²", 200), ("/api/auth/kite/login", 404),
+                                      ("/api/analytics/vol?smile=x", 400), ("/api/analytics/combo?legs=1:1&interval=1W", 400), ("/api/analytics/combo?legs=1", 400), ("/api/analytics/combo?legs=1:0", 400),
+                                      ("/api/analytics/combo?legs=1:1,1:1,1:1,1:1,1:1,1:1,1:1", 400), ("/api/analytics/combo?legs=99999999:1", 404), ("/api/atm?name=NIFTY&kind=XX", 400), ("/api/atm?name=NOPE&kind=CE", 400), ("/api/scanner?universe=x", 400), ("/api/quotes?tokens=²", 200), ("/api/auth/kite/login", 404),
                                       ("/api/auth/kite/callback", 400), ("/api/auth/kite/callback?port=1", 400), ("/api/nope", 404)])
 def test_reads_that_cannot_be(w, client, url, code):
     assert client.get(url, follow_redirects=False).status_code == code

@@ -22,6 +22,7 @@ from . import baskets, config, phone, strategies, watchlists
 from . import forward as fwdmod
 from .analytics import Analytics
 from .batch import Batch, NothingSent, Refused, Unclear
+from .combo import MAX_LEGS, PLAN, Combo
 from .forward import current_rate, forward, parity_tokens
 from .greeks import IST, expiry_close, greeks, implied_vol, market_now, years_to_expiry
 from .hub import Client, TickHub
@@ -167,6 +168,7 @@ def _ensure_quotes(tokens: list[int]) -> None:
 fwdmod.RATE = fwdmod.MarketRate(lambda: data)
 analytics = Analytics(data, hub, _ensure_quotes)
 pairs = Pairs(data)
+combo = Combo(data)
 
 
 # -- status & auth ------------------------------------------------------------
@@ -505,6 +507,28 @@ def analytics_buildup(segment: str = "stocks"):
         return analytics.buildup(segment)
     except Exception as e:
         raise HTTPException(502, str(e))
+
+
+@app.get("/api/analytics/combo")
+def analytics_combo(legs: str, interval: str = "5m"):
+    """Contracts as one price, in candles. legs: token:weight,... (2 lots taken away: -2)."""
+    _require_ready()
+    if interval not in PLAN:
+        raise HTTPException(400, f"interval must be one of {list(PLAN)}")
+    try:
+        asked = [(int(t), int(w)) for t, w in (x.split(":") for x in legs.split(","))]
+    except ValueError:
+        raise HTTPException(400, "legs: token:weight, separated by commas")
+    if len(asked) > MAX_LEGS or not all(0 < abs(w) <= 10_000 for _, w in asked):
+        raise HTTPException(400, f"at most {MAX_LEGS} legs, each of 1 lot or more")
+    insts = [(_inst(t), w) for t, w in asked]
+    try:
+        rows = combo.series(insts, interval)
+    except Exception as e:
+        log.warning("combined candles failed: %s", e)
+        raise HTTPException(502, f"candles unavailable from {data.name}: {e}")
+    _ensure_quotes([i.token for i, _ in insts])
+    return {"interval": interval, "rows": rows}
 
 
 @app.get("/api/analytics/vol")

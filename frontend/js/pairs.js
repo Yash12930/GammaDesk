@@ -4,7 +4,7 @@
 import { api, Feed, query } from "./api.js";
 import { px, pct, cls, el, instLabel, toast } from "./fmt.js";
 import { css, onTheme } from "./theme.js";
-import { IST, STEP, mondayOf, themeOptions, candleColors, instrumentSearch } from "./chart.js";
+import { IST, themeOptions, candleColors, instrumentSearch, hours, trading, barAt } from "./chart.js";
 
 const KEY = "pair";
 const REFRESH = 120000;   // ms between reloads while on screen; ticks move the last bar in between
@@ -351,24 +351,7 @@ function paintStats() {
 }
 
 // ---------------------------------------------------------------- live
-const dayOf = (t) => Math.floor(t / 86400);
-const isMcx = (x) => x.exchange === "MCX";
-// trading hours, IST seconds of the day
-const hours = (x) => (isMcx(x) ? [9 * 3600, 23 * 3600 + 55 * 60] : [9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60]);
-function trading(x, t) {
-  const [open, close] = hours(x), tod = t % 86400, weekday = (dayOf(t) + 3) % 7;  // 0 = Monday
-  return weekday < 5 && tod >= open && tod < close;
-}
-
-// the stamp of the bar a moment falls in, on the grid of the bars already there
-function barTime(t) {
-  const last = D.t[D.t.length - 1], iv = D.interval;
-  const open = Math.max(hours(D.inst.a)[0], hours(D.inst.b)[0]);
-  if (iv === "1D") return dayOf(t) === dayOf(last) ? last : dayOf(t) * 86400 + open;
-  if (iv === "1W") return mondayOf(t) === mondayOf(last) ? last : mondayOf(t) * 86400 + open;
-  const from = dayOf(t) === dayOf(last) ? last : dayOf(t) * 86400 + open;
-  return from + Math.floor((t - from) / STEP[iv]) * STEP[iv];
-}
+const barTime = (t) => barAt(t, D.t[D.t.length - 1], D.interval, Math.max(hours(D.inst.a)[0], hours(D.inst.b)[0]));
 
 function onTicks() {
   const tick = { a: Feed.get(D.inst.a.token), b: Feed.get(D.inst.b.token) };

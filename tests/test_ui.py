@@ -1993,6 +1993,64 @@ def test_a_future_from_the_buildup(p):
     p.until("document.getElementById('view-chart').classList.contains('active')"), p.until(lambda: "BANKNIFTY" in p.text("#view-chart"))
 
 
+def test_the_strategy_chart(p):
+    p.tab("analytics"), p.click("#an-mode", "Strategy")
+    legs = lambda: p.js("T.all('.cb-leg[data-i]').map(x=>[x.querySelector('.pill').innerText,x.querySelector('input[type=number]').value,...[...x.querySelectorAll('select')].map(s=>s.selectedOptions[0].text)])")
+    names = "T.all('.cb-chart .name').map(x=>x.innerText)"
+    text = lambda: p.text(".cb-chart .chart-legend")
+    drawn = "(k)=>window.__series.slice(k).map(s=>s.data)"
+    price = lambda i: num(p.text(f".cb-leg[data-i='{i}'] b"))
+    pick = lambda i, n, v: (p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[%d],%s)" % (i, n, browser.json.dumps(v))), p.idle())
+    p.until(names, ["26150 CE + 26150 PE"])  # at first: the ATM straddle, combined only
+    assert [x[0:3] + x[4:] for x in legs()] == [["B", "1", "CE", "26150"], ["B", "1", "PE", "26150"]]
+    p.until(lambda: num(p.text("#cb-now")), lambda v: v == pytest.approx(price(0) + price(1), abs=0.01))
+    assert "O " in text() and num(p.js("T.all('.cb-chart .chart-legend b')[3].innerText")) == pytest.approx(price(0) + price(1), abs=0.01)
+    # the legs too, then one alone, as a line and as candles
+    p.js("T.all('.cb-leg[data-i] .cb-show input').forEach(x=>x.click())")
+    p.until(names, ["26150 CE + 26150 PE", "26150 CE", "26150 PE"])
+    p.js("T.all('.cb-show input')[0].click()"), p.js("T.all('.cb-show input')[2].click()"), p.until(names, ["26150 CE"])
+    assert "O " in text()
+    n = p.js("window.__series.length")
+    p.click("#cb-style", "Line"), p.until(lambda: text(), lambda t: "O " not in t)
+    line = p.js(f"({drawn})({n})")[-1]
+    assert len(line) > 100 and set(line[-1]) == {"time", "value"} and line[-1]["value"] == pytest.approx(price(0), abs=0.01)
+    p.js("T.all('.cb-show input').forEach(x=>{if(x.checked)x.click()})"), p.until(text, "Nothing is ticked")
+    p.js("T.all('.cb-show input')[0].click()")
+    # the other side is taken away; lots count; a strike, an expiry, a future
+    p.click(".cb-leg[data-i='1']", "B"), p.until(names, ["26150 CE − 26150 PE"])
+    p.set(".cb-leg[data-i='1'] input[type=number]", "2"), p.until(names, ["26150 CE − 2 × 26150 PE"])
+    p.until(lambda: num(p.text("#cb-now")), lambda v: v == pytest.approx(price(0) - 2 * price(1), abs=0.01))
+    p.set(".cb-leg[data-i='1'] input[type=number]", "1.5"), p.toast("Lots: a whole number")
+    p.idle(), pick(1, 2, "26300"), p.until(names, ["26150 CE − 2 × 26300 PE"])
+    pick(0, 0, "FUT"), p.until(lambda: p.js(names)[0], lambda t: t.startswith("FUT "))
+    pick(0, 0, "CE"), p.until(lambda: legs()[0][4], "26150")
+    # another day's candles, a third leg, one taken out; all remembered
+    p.click("#cb-interval", "1D"), p.idle(), p.click(".cb-legs", "+ Add leg"), p.until(lambda: len(legs()), 3)
+    p.idle(), p.js("document.querySelector('.cb-leg[data-i=\"0\"] .act').click()"), p.until(lambda: len(legs()), 2)
+    p.idle()
+    was, title = legs(), p.js(names)
+    p.open(fresh=False), p.tab("analytics"), p.click("#an-mode", "Strategy")
+    p.until(names, title)
+    assert legs() == was and p.js("[document.querySelector('#cb-interval .on').innerText,document.querySelector('#cb-style .on').innerText]") == ["1D", "Line"]
+    # another underlying: its own straddle. The other views are as they were
+    p.set("#cb-name", "SENSEX"), p.until(names, ["85600 CE + 85600 PE"])
+    p.click("#an-mode", "OI"), p.until("T.all('#an-oi .an-card').length", 4)
+
+
+def test_the_strategy_chart_follows_the_price(p):
+    p.tab("analytics"), p.click("#an-mode", "Strategy"), p.click("#cb-style", "Line")
+    p.until("T.all('.cb-chart .name').length"), p.idle()
+    at = "(()=>{const s=window.__series.at(-1).data.at(-1);return s&&s.value})()"
+    p.until(at)
+    p.server.get("/test/price", name="NIFTY", p=26400)
+    i, j = (next(x for x in p.server.get("/api/search", q=q, options="true") if x["tradable"]) for q in ("NIFTY 26150 CE", "NIFTY 26150 PE"))
+    q = p.server.get("/api/quotes", tokens=f"{i['token']},{j['token']}")
+    want = sum(x["ltp"] for x in q.values())
+    assert want > 200
+    p.until(at, lambda v: v == pytest.approx(want, abs=0.02))
+    assert num(p.text("#cb-now")) == pytest.approx(want, abs=0.02)
+
+
 # ------------------------------------------------------------------ Pairs
 def test_pairs_figures(p):
     """Ratio, mean, Z-score and correlation against sums done here."""

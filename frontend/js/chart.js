@@ -205,6 +205,22 @@ export function mondayOf(tsShifted) {
   return day - ((day + 3) % 7);
 }
 
+export const dayOf = (t) => Math.floor(t / 86400);
+// an instrument's trading hours, IST seconds of the day; whether it trades at t (shifted to IST)
+export const hours = (x) => (x.exchange === "MCX" ? [9 * 3600, 23 * 3600 + 55 * 60] : [9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60]);
+export function trading(x, t) {
+  const [open, close] = hours(x), tod = t % 86400, weekday = (dayOf(t) + 3) % 7;  // 0 = Monday
+  return weekday < 5 && tod >= open && tod < close;
+}
+// the stamp of the bar a moment falls in, on the grid of the bars already there (last: the latest one's; open: the
+// session's, for the first bar of a day)
+export function barAt(t, last, iv, open) {
+  if (iv === "1D") return dayOf(t) === dayOf(last) ? last : dayOf(t) * 86400 + open;
+  if (iv === "1W") return mondayOf(t) === mondayOf(last) ? last : mondayOf(t) * 86400 + open;
+  const from = dayOf(t) === dayOf(last) ? last : dayOf(t) * 86400 + open;
+  return from + Math.floor((t - from) / STEP[iv]) * STEP[iv];
+}
+
 function bucketFor(tsShifted) {
   const step = STEP[interval];
   const dayStart = Math.floor(tsShifted / 86400) * 86400;

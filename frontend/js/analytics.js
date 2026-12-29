@@ -1,11 +1,12 @@
 // Analytics tab: OI by strike and its change, OI / PCR / max pain through the session, IV smile and term structure,
-// futures long / short buildup.
+// futures long / short buildup, and the strategy chart (js/combo.js).
 import { api, query, showChart } from "./api.js";
 import { px, el, expiryLabel, toast, fixed } from "./fmt.js";
 import { Chart, PALETTE, compactNum } from "./charts.js";
 import { openTicket, withInst } from "./orders.js";
 import { addToActive } from "./watchlist.js";
 import { getShown, showButton, signedPx } from "./show.js";
+import { initCombo, setComboActive } from "./combo.js";
 
 const BU_OPTS = [
   { k: "ltp", label: "LTP", on: true },
@@ -146,11 +147,13 @@ export async function initAnalytics() {
   $("an-mode").querySelectorAll("button").forEach((b) => b.addEventListener("click", () => {
     A.mode = b.dataset.m;
     $("an-mode").querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b));
-    for (const m of ["oi", "vol", "buildup"]) $(`an-${m}`).classList.toggle("hidden", m !== A.mode);
-    $("an-chain-ctl").classList.toggle("hidden", A.mode === "buildup");
+    for (const m of ["oi", "vol", "buildup", "combo"]) $(`an-${m}`).classList.toggle("hidden", m !== A.mode);
+    $("an-chain-ctl").classList.toggle("hidden", !(A.mode in PANELS));
+    $("an-body").classList.toggle("fill", A.mode === "combo");
     eSel.classList.toggle("hidden", A.mode !== "oi");
     kSel.classList.toggle("hidden", A.mode === "buildup");
     paintPanels();
+    setComboActive(A.active && A.mode === "combo");
     refresh(true);
   }));
   // a layout shows every panel in it; a format goes to the enlarged panel, or to all
@@ -160,6 +163,7 @@ export async function initAnalytics() {
   buildOi();
   buildVol();
   buildBuildup();
+  initCombo($("an-combo"), $("an-status"));
   paintPanels();
   document.addEventListener("click", (e) => { const d = $("an-panels"); if (d.open && !d.contains(e.target)) d.open = false; });
   setInterval(() => { if (A.active) refresh(false); }, 5000);
@@ -167,6 +171,7 @@ export async function initAnalytics() {
 
 export function setAnalyticsActive(on) {
   A.active = on;
+  setComboActive(on && A.mode === "combo");
   if (on) {
     if (!A.underlying) initUnderlyings().then(() => refresh(true));
     else refresh(!A.last[A.mode]);
@@ -195,6 +200,7 @@ async function loadExpiries() {
 }
 
 async function refresh(force) {
+  if (A.mode === "combo") { A.seq++; A.busy = false; return; }  // it loads its own
   if (!A.underlying || (A.busy && !force)) return;
   const due = force || Date.now() - (A.last[A.mode] || 0) > (A.loading ? 4000 : REFRESH[A.mode]);
   if (!due) return;
