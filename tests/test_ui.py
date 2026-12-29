@@ -2008,6 +2008,11 @@ def test_the_strategy_chart(p):
     # the legs too, then one alone, as a line and as candles
     p.js("T.all('.cb-leg[data-i] .cb-show input').forEach(x=>x.click())")
     p.until(names, ["26150 CE + 26150 PE", "26150 CE", "26150 PE"])
+    swatch = lambda: p.js("T.all('.cb-chart .chart-legend i').map(i=>getComputedStyle(i).backgroundColor)")
+    assert swatch() == ["rgb(51, 140, 237)", "rgb(31, 185, 74)", "rgb(155, 227, 165)"]  # blue, and two greens
+    p.click(".cb-leg[data-i='1']", "B"), p.until(names, ["26150 CE − 26150 PE", "26150 CE", "26150 PE"])
+    assert swatch()[2] == "rgb(235, 98, 99)"
+    p.idle(), p.click(".cb-leg[data-i='1']", "S"), p.until(names, ["26150 CE + 26150 PE", "26150 CE", "26150 PE"]), p.idle()
     p.js("T.all('.cb-show input')[0].click()"), p.js("T.all('.cb-show input')[2].click()"), p.until(names, ["26150 CE"])
     assert "O " in text()
     n = p.js("window.__series.length")

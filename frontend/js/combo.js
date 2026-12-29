@@ -2,7 +2,7 @@
 // an area. The server sends the candles (backend/combo.py); live ticks move the last one.
 import { api, Feed, query } from "./api.js";
 import { px, pct, cls, el, expiryLabel, toast, isWhole } from "./fmt.js";
-import { css, onTheme, alpha, getTheme } from "./theme.js";
+import { onTheme, alpha, getTheme } from "./theme.js";
 import { IST, themeOptions, candleColors, hours, trading, barAt, dayOf } from "./chart.js";
 import { contracts, underlyings } from "./algos/data.js";
 
@@ -14,8 +14,15 @@ const START_BARS = 200;
 const MAX_LEGS = 6;       // as the server's
 const INTERVALS = ["1m", "5m", "15m", "1h", "1D"];
 const STYLES = [["candles", "Candles"], ["line", "Line"], ["area", "Area"]];
-const COLORS = { dark: ["#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"], light: ["#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"] };
-const colorOf = (i) => COLORS[getTheme()][i];
+// bought legs green, sold ones red, each its own shade (the 4th of a side on: the shades again, dashed); combined blue
+const COLORS = {
+  dark: { BUY: ["#1fb94a", "#9be3a5", "#12805a"], SELL: ["#eb6263", "#f7b0a8", "#b02a37"], all: "#338ced", allDown: "#235a94" },
+  light: { BUY: ["#0e8f37", "#5fbf74", "#0a5c4a"], SELL: ["#d33435", "#f08a80", "#8e1b2c"], all: "#1f6fd1", allDown: "#93bdf0" },
+};
+const nth = (legs, i) => legs.slice(0, i).filter((l) => l.side === legs[i].side).length;
+const colorOf = (legs, i) => COLORS[getTheme()][legs[i].side][nth(legs, i) % 3];
+const blue = () => COLORS[getTheme()].all;
+const blueCandles = () => { const { all: up, allDown: down } = COLORS[getTheme()]; return { upColor: up, wickUpColor: up, downColor: down, wickDownColor: down }; };
 
 const C = { name: "", /** @type {ComboLeg[]} */ legs: [], all: true, interval: "5m", style: "candles" };  // all: the combined price is shown; remembered
 try {
@@ -112,7 +119,7 @@ async function drawLegs() {
     const exps = l.kind === "FUT" ? c.futures.map((f) => f.expiry) : c.expiries;
     const ks = l.kind === "FUT" ? null : (strikes[i]?.strikes || []).filter((r) => r[side(l.kind)]).map((r) => [r[0], String(r[0])]);
     return el("div", { class: "cb-leg", dataset: { i } },
-      tick(l.show, colorOf(i), "Show this leg", (v) => { l.show = v; }),
+      tick(l.show, colorOf(C.legs, i), "Show this leg", (v) => { l.show = v; }),
       el("button", { class: `pill ${l.side}`, title: "Buy or sell", onclick: () => change(() => { l.side = l.side === "BUY" ? "SELL" : "BUY"; }) }, l.side === "BUY" ? "B" : "S"),
       lots,
       sel("CE, PE or future", kinds.map((k) => [k, k]), l.kind, (k) => place(l, { kind: k, expiry: l.expiry })),
@@ -122,7 +129,7 @@ async function drawLegs() {
       C.legs.length > 1 ? el("button", { class: "act", title: "Remove", onclick: () => change(() => { C.legs.splice(i, 1); }) }, "×") : null);
   });
   legBox.replaceChildren(
-    el("div", { class: "cb-leg cb-all" }, tick(C.all, css("--accent"), "Show the combined price", (v) => { C.all = v; }), el("span", {}, "Combined"), el("b", { class: "num", id: "cb-now" }, "-")),
+    el("div", { class: "cb-leg cb-all" }, tick(C.all, blue(), "Show the combined price", (v) => { C.all = v; }), el("span", {}, "Combined"), el("b", { class: "num", id: "cb-now" }, "-")),
     ...rows,
     C.legs.length < MAX_LEGS ? el("button", { class: "btn small", onclick: () => change(addLeg) }, "+ Add leg") : "");
   paintPrices();
@@ -249,13 +256,14 @@ const point = (x, r) => {
 function draw(reset) {
   const view = reset ? null : chart.timeScale().getVisibleLogicalRange();
   clear();
-  const want = D.legs.map((l, i) => ({ col: i + 2, name: legName(l), color: colorOf(i), show: C.legs[i]?.show })).filter((x) => x.show);
-  if (C.all) want.push({ col: 1, name: formula(D.legs, D.weights), color: css("--accent"), show: true });  // last: on top
+  const want = D.legs.map((l, i) => ({ col: i + 2, name: legName(l), color: colorOf(D.legs, i), dashed: nth(D.legs, i) > 2, show: C.legs[i]?.show })).filter((x) => x.show);
+  if (C.all) want.push({ col: 1, name: formula(D.legs, D.weights), color: blue(), dashed: false, show: true });  // last: on top
   items = want.map((x) => {
     const style = x.col === 1 || want.length === 1 ? C.style : "line";
-    const series = style === "candles" ? chart.addCandlestickSeries({ borderVisible: false, ...candleColors() })
+    const series = style === "candles" ? chart.addCandlestickSeries({ borderVisible: false, ...(x.col === 1 ? blueCandles() : candleColors()) })
       : style === "area" ? chart.addAreaSeries({ lineWidth: 2, lineColor: x.color, topColor: alpha(x.color, 0.35), bottomColor: alpha(x.color, 0.02) })
-        : chart.addLineSeries({ lineWidth: 2, color: x.color });
+        : chart.addLineSeries({ lineWidth: 2, color: x.color, lineStyle: LightweightCharts.LineStyle[x.dashed ? "Dashed" : "Solid"] });
+    if (want.length > 1) series.applyOptions({ title: x.col === 1 ? "Combined" : x.name });  // beside its price on the axis
     series.priceScale().applyOptions({ scaleMargins: { top: 0.14, bottom: 0.06 } });
     const it = { ...x, style, series };
     series.setData(D.rows.map((r) => point(it, r)));

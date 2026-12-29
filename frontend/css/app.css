@@ -610,6 +610,7 @@ th.sortable { cursor: pointer; user-select: none; }
 .cb-leg select, .cb-leg input[type=number] { background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; }
 .cb-leg input[type=number] { width: 44px; }
 .cb-leg b { min-width: 52px; text-align: right; font-weight: 500; }
+.cb-leg .pill.BUY { background: #0e8f37; } /* as its line */
 .cb-show { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .cb-show input { margin: 0; }
 .cb-show i, .cb-chart .chart-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 1px; }
