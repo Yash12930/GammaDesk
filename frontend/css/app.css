@@ -610,12 +610,16 @@ th.sortable { cursor: pointer; user-select: none; }
 .cb-leg select, .cb-leg input[type=number] { background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; }
 .cb-leg input[type=number] { width: 44px; }
 .cb-leg b { min-width: 52px; text-align: right; font-weight: 500; }
-.cb-leg .pill.BUY { background: #0e8f37; } /* as its line */
 .cb-show { display: inline-flex; align-items: center; gap: 4px; cursor: pointer; }
 .cb-show input { margin: 0; }
 .cb-show i, .cb-chart .chart-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 1px; }
 .cb-chart { position: relative; flex: 1; min-height: 240px; border: 1px solid var(--border); }
 .cb-chart .plot { position: absolute; inset: 0; }
+.cb-table { flex: 0 0 34%; min-height: 120px; overflow: auto; margin-top: 4px; font-size: 12px; border: 1px solid var(--border); }
+.cb-table table { width: 100%; }
+.cb-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
+.cb-table th i { display: inline-block; width: 10px; height: 3px; border-radius: 1px; vertical-align: middle; margin-right: 5px; }
+.cb-table .cb-sum { font-weight: 600; }
 .cb-chart .chart-legend { display: grid; gap: 1px; right: 80px; }
 .cb-chart .chart-legend div { display: flex; flex-wrap: wrap; align-items: center; gap: 0 10px; }
 .cb-chart .chart-legend .name { color: var(--text); font-weight: 600; }

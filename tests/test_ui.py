@@ -2008,11 +2008,6 @@ def test_the_strategy_chart(p):
     # the legs too, then one alone, as a line and as candles
     p.js("T.all('.cb-leg[data-i] .cb-show input').forEach(x=>x.click())")
     p.until(names, ["26150 CE + 26150 PE", "26150 CE", "26150 PE"])
-    swatch = lambda: p.js("T.all('.cb-chart .chart-legend i').map(i=>getComputedStyle(i).backgroundColor)")
-    assert swatch() == ["rgb(51, 140, 237)", "rgb(31, 185, 74)", "rgb(155, 227, 165)"]  # blue, and two greens
-    p.click(".cb-leg[data-i='1']", "B"), p.until(names, ["26150 CE − 26150 PE", "26150 CE", "26150 PE"])
-    assert swatch()[2] == "rgb(235, 98, 99)"
-    p.idle(), p.click(".cb-leg[data-i='1']", "S"), p.until(names, ["26150 CE + 26150 PE", "26150 CE", "26150 PE"]), p.idle()
     p.js("T.all('.cb-show input')[0].click()"), p.js("T.all('.cb-show input')[2].click()"), p.until(names, ["26150 CE"])
     assert "O " in text()
     n = p.js("window.__series.length")
@@ -2040,6 +2035,28 @@ def test_the_strategy_chart(p):
     # another underlying: its own straddle. The other views are as they were
     p.set("#cb-name", "SENSEX"), p.until(names, ["85600 CE + 85600 PE"])
     p.click("#an-mode", "OI"), p.until("T.all('#an-oi .an-card').length", 4)
+
+
+def test_the_strategy_charts_table(p):
+    p.tab("analytics"), p.click("#an-mode", "Strategy"), p.until("T.all('.cb-table tbody tr').length", 100), p.idle()
+    table = lambda: p.js("T.all('.cb-table tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))")
+    head, new, old = table()[:3]
+    assert head == ["Time", "Combined", "Chg", "Chg %", "Open", "High", "Low", "26150 CE", "26150 PE"] and new[0] == "28 Dec 11:00" and old[0] == "28 Dec 10:55"
+    assert num(new[1]) == pytest.approx(num(new[7]) + num(new[8]), abs=0.02) and num(new[2]) == pytest.approx(num(new[1]) - num(old[1]), abs=0.02)
+    assert num(new[6]) <= min(num(new[1]), num(new[4])) and num(new[5]) >= max(num(new[1]), num(new[4]))
+    # every candle, as it is scrolled
+    d = lambda iv: len(p.server.get("/api/analytics/combo", legs=",".join(f"{i}:1" for i in p.js("JSON.parse(localStorage.combo).legs.map(l=>l.token)")), interval=iv)["rows"])
+    p.js("(()=>{const b=document.querySelector('.cb-table');b.scrollTop=b.scrollHeight})()"), p.until("T.all('.cb-table tbody tr').length", 200)
+    p.click("#cb-interval", "1h")
+    p.until(lambda: p.js("document.querySelector('.cb-table').scrollTop=1e9") and len(table()), d("1h") + 1)
+    # the price moves its first row; hidden, and remembered so
+    p.js("document.querySelector('.cb-table').scrollTop=0"), p.server.get("/test/price", name="NIFTY", p=26400)
+    p.until(lambda: num(table()[1][1]), lambda v: v > 200)
+    assert len(table()) == d("1h") + 1
+    p.click("#view-analytics", "Table"), p.until("T.all('.cb-table').length", 0)
+    p.open(fresh=False), p.tab("analytics"), p.click("#an-mode", "Strategy"), p.until("T.all('.cb-chart .name').length"), p.idle()
+    assert not p.js("T.all('.cb-table').length")
+    p.js("document.getElementById('cb-table').click()"), p.until("T.all('.cb-table tbody tr').length", 100)
 
 
 def test_the_strategy_chart_follows_the_price(p):

@@ -1,8 +1,8 @@
 // Analytics, Strategy chart: a few contracts of one underlying as one price, and each on its own, as candles, a line or
 // an area. The server sends the candles (backend/combo.py); live ticks move the last one.
 import { api, Feed, query } from "./api.js";
-import { px, pct, cls, el, expiryLabel, toast, isWhole } from "./fmt.js";
-import { onTheme, alpha, getTheme } from "./theme.js";
+import { px, pct, cls, el, signed, expiryLabel, toast, isWhole } from "./fmt.js";
+import { css, onTheme, alpha, getTheme } from "./theme.js";
 import { IST, themeOptions, candleColors, hours, trading, barAt, dayOf } from "./chart.js";
 import { contracts, underlyings } from "./algos/data.js";
 
@@ -14,28 +14,21 @@ const START_BARS = 200;
 const MAX_LEGS = 6;       // as the server's
 const INTERVALS = ["1m", "5m", "15m", "1h", "1D"];
 const STYLES = [["candles", "Candles"], ["line", "Line"], ["area", "Area"]];
-// bought legs green, sold ones red, each its own shade (the 4th of a side on: the shades again, dashed); combined blue
-const COLORS = {
-  dark: { BUY: ["#1fb94a", "#9be3a5", "#12805a"], SELL: ["#eb6263", "#f7b0a8", "#b02a37"], all: "#338ced", allDown: "#235a94" },
-  light: { BUY: ["#0e8f37", "#5fbf74", "#0a5c4a"], SELL: ["#d33435", "#f08a80", "#8e1b2c"], all: "#1f6fd1", allDown: "#93bdf0" },
-};
-const nth = (legs, i) => legs.slice(0, i).filter((l) => l.side === legs[i].side).length;
-const colorOf = (legs, i) => COLORS[getTheme()][legs[i].side][nth(legs, i) % 3];
-const blue = () => COLORS[getTheme()].all;
-const blueCandles = () => { const { all: up, allDown: down } = COLORS[getTheme()]; return { upColor: up, wickUpColor: up, downColor: down, wickDownColor: down }; };
+const COLORS = { dark: ["#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"], light: ["#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"] };
+const colorOf = (i) => COLORS[getTheme()][i];
 
-const C = { name: "", /** @type {ComboLeg[]} */ legs: [], all: true, interval: "5m", style: "candles" };  // all: the combined price is shown; remembered
+const C = { name: "", /** @type {ComboLeg[]} */ legs: [], all: true, table: true, interval: "5m", style: "candles" };  // all: the combined price is shown; table: the one below the chart; remembered
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
   if (typeof s.name === "string") C.name = s.name;
   if (Array.isArray(s.legs)) C.legs = s.legs.filter((l) => l && ["BUY", "SELL"].includes(l.side) && isWhole(l.lots) && typeof l.expiry === "string").slice(0, MAX_LEGS);
-  if (typeof s.all === "boolean") C.all = s.all;
+  for (const k of ["all", "table"]) if (typeof s[k] === "boolean") C[k] = s[k];
   if (INTERVALS.includes(s.interval)) C.interval = s.interval;
   if (STYLES.some(([k]) => k === s.style)) C.style = s.style;
 } catch { /* bad value: as at first */ }
 const save = () => localStorage.setItem(KEY, JSON.stringify(C));
 
-let box, note, plot, legend, legBox, nameSel, chart = null;
+let box, note, plot, legend, legBox, nameSel, tableBox, chart = null;
 let active = false, ready = false, seq = 0, drawSeq = 0, loadedAt = 0;
 let D = null;           // {legs, weights, interval, rows: [[time, combined [o, h, l, c] or null, each leg's or null]]}
 let index = new Map();  // candle time -> its place
@@ -119,7 +112,7 @@ async function drawLegs() {
     const exps = l.kind === "FUT" ? c.futures.map((f) => f.expiry) : c.expiries;
     const ks = l.kind === "FUT" ? null : (strikes[i]?.strikes || []).filter((r) => r[side(l.kind)]).map((r) => [r[0], String(r[0])]);
     return el("div", { class: "cb-leg", dataset: { i } },
-      tick(l.show, colorOf(C.legs, i), "Show this leg", (v) => { l.show = v; }),
+      tick(l.show, colorOf(i), "Show this leg", (v) => { l.show = v; }),
       el("button", { class: `pill ${l.side}`, title: "Buy or sell", onclick: () => change(() => { l.side = l.side === "BUY" ? "SELL" : "BUY"; }) }, l.side === "BUY" ? "B" : "S"),
       lots,
       sel("CE, PE or future", kinds.map((k) => [k, k]), l.kind, (k) => place(l, { kind: k, expiry: l.expiry })),
@@ -129,7 +122,7 @@ async function drawLegs() {
       C.legs.length > 1 ? el("button", { class: "act", title: "Remove", onclick: () => change(() => { C.legs.splice(i, 1); }) }, "×") : null);
   });
   legBox.replaceChildren(
-    el("div", { class: "cb-leg cb-all" }, tick(C.all, blue(), "Show the combined price", (v) => { C.all = v; }), el("span", {}, "Combined"), el("b", { class: "num", id: "cb-now" }, "-")),
+    el("div", { class: "cb-leg cb-all" }, tick(C.all, css("--accent"), "Show the combined price", (v) => { C.all = v; }), el("span", {}, "Combined"), el("b", { class: "num", id: "cb-now" }, "-")),
     ...rows,
     C.legs.length < MAX_LEGS ? el("button", { class: "btn small", onclick: () => change(addLeg) }, "+ Add leg") : "");
   paintPrices();
@@ -176,9 +169,13 @@ export function initCombo(host, status) {
   legBox = el("div", { class: "cb-legs" });
   plot = el("div", { class: "plot" });
   legend = el("div", { class: "chart-legend" });
+  tableBox = el("div", { class: "cb-table", onscroll: () => { if (tableBox.scrollTop + tableBox.clientHeight > tableBox.scrollHeight - 200) moreRows(); } });
+  const tableBtn = el("button", { class: "btn small", id: "cb-table", title: "Show or hide the table", onclick: () => { C.table = !C.table; save(); paintTableBtn(); paintTable(true); } }, "Table");
+  const paintTableBtn = () => { tableBtn.classList.toggle("on", C.table); tableBox.classList.toggle("hidden", !C.table); };
+  paintTableBtn();
   box.append(
-    el("div", { class: "an-head" }, nameSel, seg(INTERVALS.map((v) => [v, v]), "interval", () => load(true)), seg(STYLES, "style", redraw)),
-    legBox, el("div", { class: "cb-chart" }, plot, legend));
+    el("div", { class: "an-head" }, nameSel, seg(INTERVALS.map((v) => [v, v]), "interval", () => load(true)), seg(STYLES, "style", redraw), tableBtn),
+    legBox, el("div", { class: "cb-chart" }, plot, legend), tableBox);
   onTheme(() => { if (chart) { chart.applyOptions(themeOptions()); redraw(); drawLegs(); } });
   Feed.onTicks((batch) => {
     if (!active || !ready || !batch.some((t) => C.legs.some((l) => l.token === t.token))) return;
@@ -238,7 +235,7 @@ async function load(reset) {
   } catch (e) {
     if (mine !== seq) return;
     say(e.message);
-    if (reset) { D = null; index = new Map(); hover = null; clear(); paintLegend(); }  // a failed refresh keeps what is drawn
+    if (reset) { D = null; index = new Map(); hover = null; clear(); paintLegend(); paintTable(true); }  // a failed refresh keeps what is drawn
   }
 }
 
@@ -256,14 +253,13 @@ const point = (x, r) => {
 function draw(reset) {
   const view = reset ? null : chart.timeScale().getVisibleLogicalRange();
   clear();
-  const want = D.legs.map((l, i) => ({ col: i + 2, name: legName(l), color: colorOf(D.legs, i), dashed: nth(D.legs, i) > 2, show: C.legs[i]?.show })).filter((x) => x.show);
-  if (C.all) want.push({ col: 1, name: formula(D.legs, D.weights), color: blue(), dashed: false, show: true });  // last: on top
+  const want = D.legs.map((l, i) => ({ col: i + 2, name: legName(l), color: colorOf(i), show: C.legs[i]?.show })).filter((x) => x.show);
+  if (C.all) want.push({ col: 1, name: formula(D.legs, D.weights), color: css("--accent"), show: true });  // last: on top
   items = want.map((x) => {
     const style = x.col === 1 || want.length === 1 ? C.style : "line";
-    const series = style === "candles" ? chart.addCandlestickSeries({ borderVisible: false, ...(x.col === 1 ? blueCandles() : candleColors()) })
+    const series = style === "candles" ? chart.addCandlestickSeries({ borderVisible: false, ...candleColors() })
       : style === "area" ? chart.addAreaSeries({ lineWidth: 2, lineColor: x.color, topColor: alpha(x.color, 0.35), bottomColor: alpha(x.color, 0.02) })
-        : chart.addLineSeries({ lineWidth: 2, color: x.color, lineStyle: LightweightCharts.LineStyle[x.dashed ? "Dashed" : "Solid"] });
-    if (want.length > 1) series.applyOptions({ title: x.col === 1 ? "Combined" : x.name });  // beside its price on the axis
+        : chart.addLineSeries({ lineWidth: 2, color: x.color });
     series.priceScale().applyOptions({ scaleMargins: { top: 0.14, bottom: 0.06 } });
     const it = { ...x, style, series };
     series.setData(D.rows.map((r) => point(it, r)));
@@ -271,6 +267,7 @@ function draw(reset) {
   });
   if (view) chart.timeScale().setVisibleLogicalRange(view); else startView();
   paintLegend();
+  paintTable(reset);
 }
 
 // the close before the day of candle i
@@ -293,6 +290,52 @@ function paintLegend() {
   }));
 }
 
+// ---------------------------------------------------------------- the table: a row per candle, the newest first
+const ROWS = 100;  // drawn at a time: more as it is scrolled
+let body = null, listed = 0;
+
+const two = (n) => String(n).padStart(2, "0");
+function timeText(t) {
+  const d = new Date(t * 1000);  // shifted to IST: read as UTC
+  const day = `${two(d.getUTCDate())} ${d.toLocaleDateString("en-IN", { month: "short", timeZone: "UTC" })}`;
+  return D.interval === "1D" ? `${day} ${two(d.getUTCFullYear() % 100)}` : `${day} ${two(d.getUTCHours())}:${two(d.getUTCMinutes())}`;
+}
+
+function tableRow(i) {
+  const [t, sum, ...legs] = D.rows[i], was = D.rows[i - 1]?.[1]?.[3], chg = sum && was != null ? sum[3] - was : null;
+  const num = (v, c = "") => el("td", { class: `num ${c}` }, px(v));
+  return el("tr", {}, el("td", { class: "l num" }, timeText(t)), num(sum?.[3], "cb-sum"),
+    el("td", { class: `num ${cls(chg)}` }, signed(chg)), el("td", { class: `num ${cls(chg)}` }, chg != null && was > 0 ? pct((chg / was) * 100) : "-"),
+    num(sum?.[0]), num(sum?.[1]), num(sum?.[2]), ...legs.map((c) => num(c?.[3])));
+}
+
+function moreRows(n = ROWS) {
+  if (!D || !body) return;
+  const from = D.rows.length - 1 - listed, to = Math.max(from - n, -1);
+  for (let i = from; i > to; i--) body.append(tableRow(i));
+  listed += from - to;
+}
+
+function paintTable(reset) {
+  const top = reset ? 0 : tableBox.scrollTop, n = reset ? ROWS : Math.max(listed, ROWS);
+  body = null; listed = 0;
+  if (!D || !C.table) { tableBox.replaceChildren(); return; }
+  const th = (text, color, title = "") => el("th", { title }, color ? el("i", { style: `background:${color}` }) : null, text);
+  body = el("tbody");
+  moreRows(n);
+  tableBox.replaceChildren(el("table", { class: "grid" }, el("thead", {}, el("tr", {}, el("th", { class: "l" }, "Time"),
+    th("Combined", css("--accent"), formula(D.legs, D.weights)), th("Chg", "", "Combined, from the candle before"), th("Chg %", "", "Combined, from the candle before"),
+    th("Open", "", "Combined"), th("High", "", "Combined"), th("Low", "", "Combined"), ...D.legs.map((l, i) => th(legName(l), colorOf(i))))), body));
+  tableBox.scrollTop = top;
+}
+
+// the last candle moved, or is a new one
+function tickTable(fresh) {
+  if (!body) return;
+  const row = tableRow(D.rows.length - 1);
+  if (fresh) { body.prepend(row); listed++; } else body.firstElementChild?.replaceWith(row);
+}
+
 // ---------------------------------------------------------------- live
 function onTicks() {
   if (!D) return;
@@ -305,7 +348,8 @@ function onTicks() {
   const before = last.slice(1).map((c) => c?.[3]);
   const moved = prices.some((v, k) => before[k] != null && Math.abs(v - before[k]) > 1e-6);
   if (!moved) return;
-  if (at > last[0] && trading(D.legs[0], now)) {  // the next candle
+  const fresh = at > last[0] && trading(D.legs[0], now);
+  if (fresh) {  // the next candle
     D.rows.push([at, ...prices.map((v) => new Array(4).fill(v))]);
     index.set(at, ++i);
   } else if (at === last[0]) {
@@ -314,4 +358,5 @@ function onTicks() {
   } else return;
   for (const x of items) x.series.update(point(x, D.rows[i]));
   paintLegend();
+  tickTable(fresh);
 }
