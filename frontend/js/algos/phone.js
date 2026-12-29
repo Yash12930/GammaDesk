@@ -53,7 +53,7 @@ export async function setUpPhone() {
       const code = el("div", { class: "ph-qr" });
       code.innerHTML = s.link ? qrSvg(s.link) : "";
       const status = s.problem ? el("div", { class: "ph-state bad" }, s.problem)
-        : s.connected === null ? null : el("div", { class: `ph-state ${s.connected ? "ok" : ""}` }, s.connected ? "● Phone connected" : "○ Waiting for your phone…");
+        : s.connected === null ? null : el("div", { class: `ph-state ${s.connected ? "ok" : ""}` }, s.connected ? "● Phone connected" : s.seen ? "○ Phone not connected. Open ntfy on it; allow it to run in the background (battery: unrestricted)." : "○ Waiting for your phone…");
       body.replaceChildren(...[
         code, status,
         el("ol", { class: "help ph-steps" },

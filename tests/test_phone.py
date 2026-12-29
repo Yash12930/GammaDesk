@@ -211,6 +211,26 @@ def test_a_restart_goes_on_with_the_same_topic(w, lan):
     assert phone.topic() == t and lan() and phone.settings()["connected"]
 
 
+def test_a_phone_that_is_back_while_it_stops_does_not_hold_it_up(w, lan):
+    s = phone._server
+    p = lan()
+    s._over = True  # stopping: its connection has just ended
+    assert ask(lan.port, f"/{phone.topic()}/json?since=none")[0] == ask(lan.port, f"/{phone.topic()}/auth")[0] == 503
+    with pytest.raises(InvalidStatus):
+        connect(f"ws://127.0.0.1:{lan.port}/{phone.topic()}/ws")
+    phone.stop()
+    assert p.over or real_wait(lambda: p.over)
+    assert not s._thread.is_alive()
+
+
+def test_a_phone_with_an_old_code_is_said(w, lan, clock):
+    assert not phone.settings()["problem"] and not phone.settings()["seen"]
+    ask(lan.port, "/an-old-one/json")
+    assert "another code" in phone.settings()["problem"]
+    lan()
+    assert not phone.settings()["problem"] and real_wait(lambda: phone.settings()["seen"])
+
+
 def test_a_busy_port_is_said(w, lan):
     phone.stop()
     with socket.socket() as s:

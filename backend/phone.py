@@ -80,7 +80,7 @@ def settings() -> dict:
         saved, state = _saved(), _state()
         host = address()
         base = NTFY_SERVER or (f"http://{host}:{PHONE_PORT}" if host else "")
-        out = {**state, "own": not NTFY_SERVER, "server": base, "topic": topic(), "link": "", "problem": ""}
+        out = {**state, "own": not NTFY_SERVER, "server": base, "topic": topic(), "link": "", "problem": "", "seen": bool(saved.get("seen"))}
         if not out["on"]:
             return out
         if base:
@@ -94,6 +94,8 @@ def settings() -> dict:
                 out["problem"] = "This computer isn't on a network."
             elif not state["connected"] and last and last != f"{host}:{PHONE_PORT}":
                 out["problem"] = "This computer's address has changed. Scan the code again."
+            elif not state["connected"] and time.time() - _server.refused < 300:
+                out["problem"] = "A phone tried to connect with another code. Scan this one."
         return out
 
 

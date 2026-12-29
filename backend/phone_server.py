@@ -44,6 +44,8 @@ class PhoneServer:
         self._taken: set[str] = set()      # ids written to a phone's connection
         self._queues: set[asyncio.Queue] = set()
         self._loop: Optional[asyncio.AbstractEventLoop] = None
+        self._over = False
+        self.refused = 0.0                 # when a phone last asked with another topic
         sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
         try:
             if os.name != "nt":  # there it would let two programs share the port
@@ -73,6 +75,7 @@ class PhoneServer:
     def stop(self) -> None:
         self._server.should_exit = True
         with self._lock:
+            self._over = True
             for q in self._queues:
                 self._put(q, None)
         self._thread.join(5)
@@ -101,10 +104,13 @@ class PhoneServer:
             pass
 
     # -- the server ------------------------------------------------------
-    def _allowed(self, c: HTTPConnection) -> bool:
+    def _refusal(self, c: HTTPConnection) -> Optional[int]:
         """The app asks for all its topics on a server at once: a,b,c."""
         names = c.path_params["topics"].split(",")[:20]
-        return any([secrets.compare_digest(n.encode(), self.topic.encode()) for n in names])
+        if not any([secrets.compare_digest(n.encode(), self.topic.encode()) for n in names]):
+            self.refused = time.time()
+            return 403
+        return 503 if self._over else None  # stopping: a phone just let go is back at once
 
     def _missed(self, since: str) -> list[dict]:
         """Kept messages after that one. Every one if it isn't kept: it is older, or the phone never got any."""
@@ -146,8 +152,8 @@ class PhoneServer:
         return {"id": _id(), "time": int(time.time()), "event": kind, "topic": self.topic}
 
     async def _json(self, r: Request) -> Response:
-        if not self._allowed(r):
-            return JSONResponse({"code": 40301, "http": 403, "error": "forbidden"}, 403)
+        if no := self._refusal(r):
+            return JSONResponse({"http": no, "error": "forbidden" if no == 403 else "stopping"}, no)
         since = r.query_params.get("since", "")
         if r.query_params.get("poll"):
             with self._lock:
@@ -165,10 +171,11 @@ class PhoneServer:
         return StreamingResponse(lines(), media_type="application/x-ndjson")
 
     async def _auth(self, r: Request) -> Response:
-        return JSONResponse({"success": True}) if self._allowed(r) else JSONResponse({"code": 40301, "http": 403, "error": "forbidden"}, 403)
+        no = self._refusal(r)
+        return JSONResponse({"http": no, "error": "forbidden"}, no) if no else JSONResponse({"success": True})
 
     async def _ws(self, ws: WebSocket) -> None:
-        if not self._allowed(ws):
+        if self._refusal(ws):
             await ws.close()  # before it is accepted: 403
             return
         await ws.accept()

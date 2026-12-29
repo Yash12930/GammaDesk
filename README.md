@@ -214,6 +214,7 @@ Watch-only algos from before are in this tab.
 **Ring my phone** (Android). An alert or algo with it ticked rings the phone when a rule is met or something fails, also with the page closed. Not for orders sent or filled. The phone's [ntfy](https://ntfy.sh) app keeps a connection to this computer over the Wi-Fi; nothing goes through the internet.
 - **📱 Phone** in the Algos and Alerts toolbars turns it on and shows a code: scan it with the phone's camera and open the link. The button says whether the phone is connected. **New code** cuts off phones that had the last one.
 - In ntfy, **Settings → Keep alerting for highest priority** makes it ring until dismissed, at the phone's alarm volume.
+- Set ntfy's battery use to unrestricted in Android's settings, or Android may stop it and the phone stays disconnected until ntfy is opened.
 - The server has to be running, the computer awake, and the phone on the same network. A phone that is away gets the message when it is back, within 12 hours, unless the server was restarted meanwhile; the page and the log say it wasn't rung.
 - The phone keeps this computer's address. If the router gives it another one, the dialog says so: scan again (or reserve the address in the router).
 - Windows Firewall has to allow Python in on the network's type (public or private). Some shared Wi-Fi networks keep devices apart; the phone's own hotspot works.
