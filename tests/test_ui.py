@@ -2044,19 +2044,29 @@ def test_the_strategy_charts_table(p):
     assert head == ["Time", "Combined", "Chg", "Chg %", "Open", "High", "Low", "26150 CE", "26150 PE"] and new[0] == "28 Dec 11:00" and old[0] == "28 Dec 10:55"
     assert num(new[1]) == pytest.approx(num(new[7]) + num(new[8]), abs=0.02) and num(new[2]) == pytest.approx(num(new[1]) - num(old[1]), abs=0.02)
     assert num(new[6]) <= min(num(new[1]), num(new[4])) and num(new[5]) >= max(num(new[1]), num(new[4]))
-    # every candle, as it is scrolled
+    # below the chart: the wheel over the chart scrolls down to it, its headings stay, and older candles come
     d = lambda iv: len(p.server.get("/api/analytics/combo", legs=",".join(f"{i}:1" for i in p.js("JSON.parse(localStorage.combo).legs.map(l=>l.token)")), interval=iv)["rows"])
-    p.js("(()=>{const b=document.querySelector('.cb-table');b.scrollTop=b.scrollHeight})()"), p.until("T.all('.cb-table tbody tr').length", 200)
+    y = "document.querySelector('.cb-table %s').getBoundingClientRect().y-document.getElementById('an-body').getBoundingClientRect().y"
+    top, high = "document.getElementById('an-body').scrollTop", p.js("document.getElementById('an-body').clientHeight")
+    assert p.js(top) == 0 and high - 40 < p.js(y % "th") < high and p.js(y % "tbody tr") > high - 10
+    x, at = p.js("(()=>{const r=document.querySelector('.cb-chart').getBoundingClientRect();return [r.x+300,r.y+200]})()")
+
+    def wheel():
+        p.cmd("Input.dispatchMouseEvent", type="mouseMoved", x=x, y=at)
+        p.cmd("Input.dispatchMouseEvent", type="mouseWheel", x=x, y=at, deltaX=0, deltaY=300)
+        return p.js(top)
+    p.until(wheel, lambda t: t > high)
+    assert abs(p.js(y % "th")) < 1
+    p.js(top + "=1e9"), p.until("T.all('.cb-table tbody tr').length", 200)
     p.click("#cb-interval", "1h")
-    p.until(lambda: p.js("document.querySelector('.cb-table').scrollTop=1e9") and len(table()), d("1h") + 1)
-    # the price moves its first row; hidden, and remembered so
-    p.js("document.querySelector('.cb-table').scrollTop=0"), p.server.get("/test/price", name="NIFTY", p=26400)
+    p.until(lambda: p.js(top + "=1e9") and len(table()), d("1h") + 1)
+    # the price moves its first row
+    p.js(top + "=0"), p.server.get("/test/price", name="NIFTY", p=26400)
     p.until(lambda: num(table()[1][1]), lambda v: v > 200)
     assert len(table()) == d("1h") + 1
-    p.click("#view-analytics", "Table"), p.until("T.all('.cb-table').length", 0)
-    p.open(fresh=False), p.tab("analytics"), p.click("#an-mode", "Strategy"), p.until("T.all('.cb-chart .name').length"), p.idle()
-    assert not p.js("T.all('.cb-table').length")
-    p.js("document.getElementById('cb-table').click()"), p.until("T.all('.cb-table tbody tr').length", 100)
+    # the other views are as they were, and it starts at the chart again
+    p.js(top + "=1e9"), p.click("#an-mode", "OI"), p.until("T.all('#an-oi .an-card').length", 4)
+    p.click("#an-mode", "Strategy"), p.until(top, 0)
 
 
 def test_the_strategy_chart_follows_the_price(p):

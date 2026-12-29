@@ -603,8 +603,9 @@ th.sortable { cursor: pointer; user-select: none; }
 .chart-search .field { padding: 3px 8px; }
 .chart-search .search-results { left: auto; right: 0; top: 26px; width: min(380px, 80cqw); }
 /* ---------- strategy chart: legs as one price ---------- */
-.an-body.fill { display: flex; flex-direction: column; }
-.an-body.fill > #an-combo { flex: 1; min-height: 340px; display: flex; flex-direction: column; }
+.an-body.fill { padding-block: 0; }
+.an-body.fill > #an-combo { height: 100%; }
+.cb-top { height: calc(100% - 26px); min-height: 340px; padding-top: 4px; display: flex; flex-direction: column; } /* the table's headings show below */
 .cb-legs { display: flex; flex-wrap: wrap; gap: 4px 6px; align-items: center; margin-bottom: 4px; }
 .cb-leg { display: inline-flex; align-items: center; gap: 5px; padding: 2px 6px; background: var(--panel); border: 1px solid var(--border); border-radius: 4px; font-size: 12px; }
 .cb-leg select, .cb-leg input[type=number] { background: var(--panel-2); border: 1px solid var(--border); border-radius: 3px; padding: 1px 3px; }
@@ -615,7 +616,7 @@ th.sortable { cursor: pointer; user-select: none; }
 .cb-show i, .cb-chart .chart-legend i { display: inline-block; width: 14px; height: 3px; border-radius: 1px; }
 .cb-chart { position: relative; flex: 1; min-height: 240px; border: 1px solid var(--border); }
 .cb-chart .plot { position: absolute; inset: 0; }
-.cb-table { flex: 0 0 34%; min-height: 120px; overflow: auto; margin-top: 4px; font-size: 12px; border: 1px solid var(--border); }
+.cb-table { margin-top: 4px; font-size: 12px; }
 .cb-table table { width: 100%; }
 .cb-table th { position: sticky; top: 0; z-index: 1; background: var(--panel); }
 .cb-table th i { display: inline-block; width: 10px; height: 3px; border-radius: 1px; vertical-align: middle; margin-right: 5px; }

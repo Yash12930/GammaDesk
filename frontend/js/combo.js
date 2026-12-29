@@ -17,18 +17,18 @@ const STYLES = [["candles", "Candles"], ["line", "Line"], ["area", "Area"]];
 const COLORS = { dark: ["#e76624", "#00a888", "#d28e05", "#e24d8b", "#0aac23", "#9887ef"], light: ["#f47230", "#00b894", "#f2a600", "#ee7fac", "#008a17", "#6a4ce2"] };
 const colorOf = (i) => COLORS[getTheme()][i];
 
-const C = { name: "", /** @type {ComboLeg[]} */ legs: [], all: true, table: true, interval: "5m", style: "candles" };  // all: the combined price is shown; table: the one below the chart; remembered
+const C = { name: "", /** @type {ComboLeg[]} */ legs: [], all: true, interval: "5m", style: "candles" };  // all: the combined price is shown; remembered
 try {
   const s = JSON.parse(localStorage.getItem(KEY)) || {};
   if (typeof s.name === "string") C.name = s.name;
   if (Array.isArray(s.legs)) C.legs = s.legs.filter((l) => l && ["BUY", "SELL"].includes(l.side) && isWhole(l.lots) && typeof l.expiry === "string").slice(0, MAX_LEGS);
-  for (const k of ["all", "table"]) if (typeof s[k] === "boolean") C[k] = s[k];
+  if (typeof s.all === "boolean") C.all = s.all;
   if (INTERVALS.includes(s.interval)) C.interval = s.interval;
   if (STYLES.some(([k]) => k === s.style)) C.style = s.style;
 } catch { /* bad value: as at first */ }
 const save = () => localStorage.setItem(KEY, JSON.stringify(C));
 
-let box, note, plot, legend, legBox, nameSel, tableBox, chart = null;
+let box, page, note, plot, legend, legBox, nameSel, tableBox, chart = null;
 let active = false, ready = false, seq = 0, drawSeq = 0, loadedAt = 0;
 let D = null;           // {legs, weights, interval, rows: [[time, combined [o, h, l, c] or null, each leg's or null]]}
 let index = new Map();  // candle time -> its place
@@ -151,7 +151,7 @@ function paintPrices() {
 
 // ---------------------------------------------------------------- the page
 export function initCombo(host, status) {
-  box = host; note = status;
+  box = host; page = host.parentElement; note = status;  // page: what scrolls, from the chart down to the table
   const seg = (list, key, done) => {
     const s = el("div", { class: "seg", id: `cb-${key}` });
     const paint = () => [...s.children].forEach((b) => b.classList.toggle("on", b.dataset.v === C[key]));
@@ -169,13 +169,14 @@ export function initCombo(host, status) {
   legBox = el("div", { class: "cb-legs" });
   plot = el("div", { class: "plot" });
   legend = el("div", { class: "chart-legend" });
-  tableBox = el("div", { class: "cb-table", onscroll: () => { if (tableBox.scrollTop + tableBox.clientHeight > tableBox.scrollHeight - 200) moreRows(); } });
-  const tableBtn = el("button", { class: "btn small", id: "cb-table", title: "Show or hide the table", onclick: () => { C.table = !C.table; save(); paintTableBtn(); paintTable(true); } }, "Table");
-  const paintTableBtn = () => { tableBtn.classList.toggle("on", C.table); tableBox.classList.toggle("hidden", !C.table); };
-  paintTableBtn();
-  box.append(
-    el("div", { class: "an-head" }, nameSel, seg(INTERVALS.map((v) => [v, v]), "interval", () => load(true)), seg(STYLES, "style", redraw), tableBtn),
-    legBox, el("div", { class: "cb-chart" }, plot, legend), tableBox);
+  tableBox = el("div", { class: "cb-table" });
+  page.addEventListener("scroll", moreIfNear);
+  // the wheel scrolls the page, down to the table; with Ctrl (or sideways) it is the chart's
+  plot.addEventListener("wheel", (e) => { if (!e.ctrlKey && Math.abs(e.deltaY) >= Math.abs(e.deltaX)) e.stopPropagation(); }, { capture: true, passive: true });
+  box.append(el("div", { class: "cb-top" },
+    el("div", { class: "an-head" }, nameSel, seg(INTERVALS.map((v) => [v, v]), "interval", () => load(true)), seg(STYLES, "style", redraw),
+      el("span", { class: "muted", style: "font-size:12px" }, "Scroll down: table · Ctrl + scroll: zoom")),
+    legBox, el("div", { class: "cb-chart" }, plot, legend)), tableBox);
   onTheme(() => { if (chart) { chart.applyOptions(themeOptions()); redraw(); drawLegs(); } });
   Feed.onTicks((batch) => {
     if (!active || !ready || !batch.some((t) => C.legs.some((l) => l.token === t.token))) return;
@@ -190,6 +191,7 @@ export async function setComboActive(on) {
   active = on;
   if (!on) return;
   say("");
+  page.scrollTop = 0;
   if (!chart) build();
   if (ready) { if (Date.now() - loadedAt > REFRESH) load(!D); return; }
   await change(async () => { await setUp(); ready = true; });
@@ -316,17 +318,22 @@ function moreRows(n = ROWS) {
   listed += from - to;
 }
 
+function moreIfNear() {
+  if (active && body && listed < D.rows.length && page.scrollTop + page.clientHeight > page.scrollHeight - 400) moreRows();
+}
+
 function paintTable(reset) {
-  const top = reset ? 0 : tableBox.scrollTop, n = reset ? ROWS : Math.max(listed, ROWS);
+  const top = page.scrollTop, n = reset ? ROWS : Math.max(listed, ROWS);
   body = null; listed = 0;
-  if (!D || !C.table) { tableBox.replaceChildren(); return; }
+  if (!D) { tableBox.replaceChildren(); return; }
   const th = (text, color, title = "") => el("th", { title }, color ? el("i", { style: `background:${color}` }) : null, text);
   body = el("tbody");
   moreRows(n);
   tableBox.replaceChildren(el("table", { class: "grid" }, el("thead", {}, el("tr", {}, el("th", { class: "l" }, "Time"),
     th("Combined", css("--accent"), formula(D.legs, D.weights)), th("Chg", "", "Combined, from the candle before"), th("Chg %", "", "Combined, from the candle before"),
     th("Open", "", "Combined"), th("High", "", "Combined"), th("Low", "", "Combined"), ...D.legs.map((l, i) => th(legName(l), colorOf(i))))), body));
-  tableBox.scrollTop = top;
+  page.scrollTop = top;
+  moreIfNear();  // still at the end: no scroll says so
 }
 
 // the last candle moved, or is a new one
