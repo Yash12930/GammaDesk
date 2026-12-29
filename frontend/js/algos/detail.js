@@ -1,7 +1,7 @@
 // The editor on the right: header, description, order settings, then the legs and rules.
 import { Feed } from "../api.js";
 import { el } from "../fmt.js";
-import { phoneTopic, setUpPhone } from "./phone.js";
+import { phoneOn, setUpPhone } from "./phone.js";
 import { resumable, ACTIVE, canSquare, forceOptions, typeLocked, deliveryProducts } from "./text.js";
 
 /** @param {Ui} ui @returns {DetailPart} */
@@ -55,13 +55,13 @@ export function detailPart(ui) {
       el("textarea", { maxlength: "2000", placeholder: "Optional", oninput: (e) => { f.description = e.target.value; line.textContent = f.description; ui.touch(); } }, f.description));
   }
 
-  // ticked with no phone set up yet: that comes first
+  // ticked with no phone linked yet: that comes first
   /** @param {Form} f */
   function secPhone(f) {
     return el("label", { class: "ad-phone", title: "When a rule is met or something fails" },
       el("input", { type: "checkbox", checked: f.phone, onchange: async (e) => {
         const box = e.target;
-        if (box.checked && !phoneTopic() && !(await setUpPhone())) { box.checked = false; return; }
+        if (box.checked && !phoneOn() && !(await setUpPhone())) { box.checked = false; return; }
         if (f.phone !== box.checked) { f.phone = box.checked; ui.touch(); }
       } }), "Ring my phone");
   }

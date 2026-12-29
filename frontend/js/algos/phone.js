@@ -1,55 +1,76 @@
-// The phone: its ntfy topic, set in a small dialog. The server sends to it (backend/phone.py).
-import { api } from "../api.js";
+// The phone: linked to this computer once, by scanning a code in this dialog. The server rings it (backend/phone.py).
+import { api, Feed } from "../api.js";
 import { el, toast } from "../fmt.js";
+import { qrSvg } from "../qr.js";
 
-let topic = "";
-export const phoneTopic = () => topic;
+let state = { on: false, connected: null }, redraw = null;
+export const phoneOn = () => state.on;
 
 function draw() {
-  document.querySelectorAll(".ph-btn").forEach((b) => { b.textContent = topic ? "📱 Phone on" : "📱 Phone off"; b.classList.toggle("off", !topic); });
+  const away = state.on && state.connected === false;
+  document.querySelectorAll(".ph-btn").forEach((b) => { b.textContent = !state.on ? "📱 Phone off" : away ? "📱 Phone not connected" : "📱 Phone on"; b.classList.toggle("off", !state.on); b.classList.toggle("away", away); });
 }
+
+const read = async () => { try { state = await api("/api/phone"); draw(); } catch { /* an older server: off */ } };
 
 export async function initPhone() {
   document.querySelectorAll(".ph-btn").forEach((b) => b.addEventListener("click", () => setUpPhone()));
+  Feed.onEvent((ev) => {
+    if (ev.type === "phone") { state = { on: ev.on, connected: ev.connected }; draw(); redraw?.(); }
+    else if (ev.type === "feed" && ev.connected) read();  // it may have changed meanwhile
+  });
   draw();
-  try { topic = (await api("/api/phone")).topic; draw(); } catch { /* asked again when the dialog opens */ }
+  await read();
 }
 
-// resolves the topic in use when the dialog closes ("" for none)
-/** @returns {Promise<string>} */
+// resolves, when the dialog closes, whether the phone is on
+/** @returns {Promise<boolean>} */
 export async function setUpPhone() {
   let s;
-  try { s = await api("/api/phone"); } catch (e) { toast(e.message === "Not Found" ? "Restart the server: it is running older code." : e.message, "err"); return topic; }
-  topic = s.topic; draw();
+  try { s = await api("/api/phone"); } catch (e) { toast(e.message === "Not Found" ? "Restart the server: it is running older code." : e.message, "err"); return false; }
   return new Promise((resolve) => {
-    const done = () => { bg.remove(); resolve(topic); };
-    const box = el("input", { class: "ph-topic", value: s.topic || s.suggested, maxlength: "120", spellcheck: "false", autocomplete: "off", onkeydown: (e) => { if (e.key === "Enter") save(); if (e.key === "Escape") done(); } });
-    const out = el("div", { class: "err" });
+    const body = el("div", { class: "mb" }), foot = el("div", { class: "mf" }), out = el("div", { class: "err" });
+    const done = () => { redraw = null; document.removeEventListener("keydown", esc); bg.remove(); resolve(state.on); };
+    const esc = (e) => { if (e.key === "Escape") done(); };
     const say = (text, ok = false) => { out.textContent = text; out.style.color = ok ? "var(--up)" : ""; };
     const run = (fn) => async () => {
-      for (const b of btns) b.disabled = true;
-      say("");
-      try { await fn(); } catch (e) { say(e.message); } finally { for (const b of btns) b.disabled = false; }
+      foot.inert = true; say("");
+      try { await fn(); } catch (e) { say(e.message); } finally { foot.inert = false; }
     };
-    const test = run(async () => { await api("/api/phone/test", { method: "POST", body: { topic: box.value } }); say("Sent. Your phone should ring now.", true); });
-    const put = (v) => run(async () => { topic = (await api("/api/phone", { method: "PUT", body: { topic: v() } })).topic; draw(); done(); });
-    const save = put(() => box.value), off = put(() => "");
-    const btns = [el("button", { class: "btn ph-test", onclick: test }, "Send test"), ...(s.topic ? [el("button", { class: "btn", onclick: off }, "Turn off")] : []),
-      el("button", { class: "btn", onclick: done }, "Cancel"), el("button", { class: "btn primary", onclick: save }, "Save")];
+    const turn = (on, renew = false) => run(async () => { s = await api("/api/phone", { method: "PUT", body: { on, new: renew } }); state = s; draw(); show(); });
+    const test = run(async () => { say("Sending…", true); await api("/api/phone/test", { method: "POST" }); say("Sent. Your phone should ring now.", true); });
+    const btn = (text, fn, cls = "") => el("button", { class: `btn ${cls}`, onclick: fn }, text);
+    const help = (...x) => el("div", { class: "help" }, ...x);
+
+    function show() {
+      const where = s.server.replace(/^https?:\/\//, "");
+      if (!s.on) {
+        body.replaceChildren(help(s.own ? "Your phone connects to this computer over the Wi-Fi, with the ntfy app (Android). Nothing goes through the internet."
+          : `Messages go through ${where} to the ntfy app.`), out);
+        foot.replaceChildren(el("span", { class: "spacer" }), btn("Cancel", done), btn("Turn on", turn(true), "primary"));
+        return;
+      }
+      const code = el("div", { class: "ph-qr" });
+      code.innerHTML = s.link ? qrSvg(s.link) : "";
+      const status = s.problem ? el("div", { class: "ph-state bad" }, s.problem)
+        : s.connected === null ? null : el("div", { class: `ph-state ${s.connected ? "ok" : ""}` }, s.connected ? "● Phone connected" : "○ Waiting for your phone…");
+      body.replaceChildren(...[
+        code, status,
+        el("ol", { class: "help ph-steps" },
+          el("li", {}, `Install ntfy on the phone${s.own ? ", and join the same Wi-Fi as this computer" : ""}.`),
+          el("li", {}, "Scan the code with the camera and open the link."),
+          el("li", {}, "In ntfy: Settings → Keep alerting for highest priority: on. It then rings at alarm volume until dismissed."),
+          el("li", {}, "Tick “Ring my phone” in each alert or algo that should ring.")),
+        help("Without the camera: in ntfy press +, topic ", el("b", { class: "ph-topic" }, s.topic), ", Use another server ", el("b", {}, s.server || "-"), "."),
+        out].filter(Boolean));
+      foot.replaceChildren(btn("Send test", test, "primary"), el("span", { class: "spacer" }), btn("New code", turn(true, true)), btn("Turn off", turn(false)), btn("Close", done));
+    }
+
     const bg = el("div", { class: "modal-bg", onclick: (e) => { if (e.target === bg) done(); } },
-      el("div", { class: "modal" },
-        el("div", { class: "mh", style: "background:var(--panel-3)" }, el("span", { class: "sym" }, "Ring my phone")),
-        el("div", { class: "mb" },
-          el("label", {}, "ntfy topic", box),
-          el("ol", { class: "help ph-steps" },
-            el("li", {}, "In the ntfy app, press + and subscribe to this topic."),
-            el("li", {}, "Android: in the app's Settings, turn on “Keep alerting for highest priority”. It then rings until dismissed."),
-            el("li", {}, "Send test, then Save."),
-            el("li", {}, "Tick “Ring my phone” in each alert or algo that should ring.")),
-          el("div", { class: "help" }, `Messages go through ${s.server.replace(/^https?:\/\//, "")}. Anyone who knows the topic can read them.`),
-          out),
-        el("div", { class: "mf" }, btns[0], el("span", { class: "spacer" }), ...btns.slice(1))));
+      el("div", { class: "modal" }, el("div", { class: "mh", style: "background:var(--panel-3)" }, el("span", { class: "sym" }, "Ring my phone")), body, foot));
+    redraw = async () => { try { s = await api("/api/phone"); if (bg.isConnected) show(); } catch { /* the next event */ } };
+    document.addEventListener("keydown", esc);
+    show();
     document.body.append(bg);
-    box.focus(); box.select();
   });
 }

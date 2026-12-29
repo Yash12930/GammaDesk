@@ -105,6 +105,7 @@ async def lifespan(_app: FastAPI):
     for d in desks.values():
         d.algos.start_loop()
     scanner.start_loop()
+    phone.start()
     yield
     await asyncio.to_thread(_close)
     task.cancel()
@@ -1271,14 +1272,11 @@ def expr_functions():
 
 # -- phone ------------------------------------------------------------------
 class PhoneIn(BaseModel):
-    topic: str = ""
+    on: bool
+    new: bool = False   # with another topic
 
 
-def _phone_call(fn, *args):
-    try:
-        return fn(*args)
-    except phone.PhoneError as e:
-        raise HTTPException(400, str(e))
+phone.on_change = lambda state: hub.event({"type": "phone", **state})
 
 
 @app.get("/api/phone")
@@ -1288,12 +1286,15 @@ def phone_get():
 
 @app.put("/api/phone")
 def phone_put(body: PhoneIn):
-    return _phone_call(phone.set_topic, body.topic)
+    return phone.turn(body.on, body.new)
 
 
 @app.post("/api/phone/test")
-def phone_test(body: PhoneIn):
-    _phone_call(lambda: phone.send(phone.clean_topic(body.topic), "Gamma Desk", "Test: your phone is set up"))
+def phone_test():
+    try:
+        phone.test()
+    except phone.PhoneError as e:
+        raise HTTPException(400, str(e))
     return {"ok": True}
 
 

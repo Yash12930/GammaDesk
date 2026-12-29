@@ -31,7 +31,7 @@ dotenv.load_dotenv = lambda *a, **k: False
 for _name in re.findall(r'(?:_env|_flag|getenv)\(\s*"([A-Z0-9_]+)"', (ROOT / "backend" / "config.py").read_text(encoding="utf-8")):
     os.environ.pop(_name, None)
 SAFE = {"DATA_DIR": str(DATA.relative_to(ROOT)), "PORT": "8765", "PAPER_PORT": "0", "DATA_PROVIDER": "mock", "BROKER": "paper",
-        "ALLOW_LIVE_ORDERS": "false"}
+        "ALLOW_LIVE_ORDERS": "false", "PHONE_HOST": "127.0.0.1"}
 CLEAN_ENV = {k: v for k, v in os.environ.items() if k.upper() in ("SYSTEMROOT", "PATH", "TEMP", "TMP", "USERPROFILE", "HOME", "COMSPEC", "PATHEXT", "APPDATA", "LOCALAPPDATA", "SYSTEMDRIVE", "PROGRAMDATA", "ALLUSERSPROFILE")}  # for servers in processes of their own
 os.environ.update(SAFE)
 shutil.rmtree(DATA, ignore_errors=True)

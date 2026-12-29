@@ -140,7 +140,11 @@ SCAN_MAX_MINUTES = int(_env("SCAN_MAX_MINUTES", "60"))
 # Seconds a notification stays on the page (algo alerts and desktop ones too). 0: until it is clicked
 NOTIFY_SECONDS = min(max(0.0, float(_env("NOTIFY_SECONDS") or 7)), 86400.0)
 
-# Rings the phone: the ntfy server messages go through (see phone.py)
-NTFY_SERVER = _env("NTFY_SERVER", "https://ntfy.sh").rstrip("/")
+# Ringing the phone (see phone.py): the port the ntfy app on it connects to, the only one open to the network, and only
+# while the phone is turned on. PHONE_HOST: this computer's address there (blank: found out)
+PHONE_PORT = int(_env("PHONE_PORT") or PORT + 2)
+PHONE_HOST = _env("PHONE_HOST")
+# blank: this computer sends to the phone itself. An address (https://ntfy.sh): messages go through that ntfy server
+NTFY_SERVER = _env("NTFY_SERVER").rstrip("/")
 
 UNDERLYING = "NIFTY"

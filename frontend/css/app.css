@@ -498,7 +498,13 @@ td > .lg-what .lg-sym:not(.muted) { font-size: inherit; }
 .toast.err { border-left-color: var(--down); }
 .toast.ok { border-left-color: var(--up); }
 .snd-btn.off, .ph-btn.off { color: var(--faint); }
-.modal .ph-topic { font-size: 14px; font-family: ui-monospace, Consolas, monospace; }
+.ph-btn.away { color: var(--down); }
+.modal .ph-qr { justify-self: center; line-height: 0; }
+.modal .ph-qr svg { width: 200px; border-radius: 4px; }
+.modal .ph-state { text-align: center; font-size: 12px; color: var(--muted); }
+.modal .ph-state.ok { color: var(--up); }
+.modal .ph-state.bad { color: var(--down); }
+.modal .help b { color: var(--text); user-select: all; }
 .modal .help { font-size: 12px; color: var(--muted); }
 .modal .ph-steps { margin: 0; padding-left: 18px; display: grid; gap: 3px; }
 .ad-phone { display: flex; align-items: center; gap: 6px; padding: 3px 10px; border-bottom: 1px solid var(--border); font-size: 12px; color: var(--muted); cursor: pointer; width: 100%; box-sizing: border-box; }

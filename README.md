@@ -65,7 +65,9 @@ To try the UI with no API keys, set `DATA_PROVIDER=mock` in `.env`. All prices a
 | `SCAN_INTERVAL` | seconds (default `10`) | How often the Movers scanner samples prices over REST, behind its live stream |
 | `SCAN_MAX_MINUTES` | minutes (default `60`) | How far back Movers keeps every sample; older ones, up to a day, are kept one a minute |
 | `NOTIFY_SECONDS` | seconds (default `7`) | How long a notification stays, counted from when the page is in view. `0`: until clicked |
-| `NTFY_SERVER` | address (default `https://ntfy.sh`) | The ntfy server that rings the phone (see Alerts) |
+| `PHONE_PORT` | port (default `PORT` + 2) | Where the ntfy app on the phone connects (see **Ring my phone**) |
+| `PHONE_HOST` | address (default: found out) | This computer's address on the Wi-Fi |
+| `NTFY_SERVER` | address (default: none) | Set (`https://ntfy.sh`): messages to the phone go through that ntfy server instead, on any network |
 | `PAPER_PORT` | port (default `8001`, `0` = off) | When `BROKER` isn't `paper`, a paper desk on this port (see below) |
 | `DATA_DIR` | folder (default `data`) | Where the Kite login, watchlists, paper orders and algos are saved |
 
@@ -209,11 +211,13 @@ Watch-only algos from before are in this tab.
 
 **🔔 Sound on / 🔕 Sound off** in the Algos and Alerts toolbars turns them off and on; turning them on plays a sample. Browsers only allow sound after you've clicked somewhere on the page once.
 
-**Phone.** An alert or algo with **Ring my phone** ticked sends a top-priority message to the [ntfy](https://ntfy.sh) app when a rule is met or something fails, also with the page closed. The server has to be running and online.
-- **📱 Phone** in the Algos and Alerts toolbars sets the ntfy topic: subscribe to the same topic in the app. **Send test** sends to the topic in the box.
-- **Android:** with **Settings → Keep alerting for highest priority** on in the ntfy app, it rings until dismissed. The iPhone app has no such setting: it notifies once.
-- The message holds the name and the log line (formula, orders). It goes through `NTFY_SERVER`, and anyone who knows the topic can read it. The topic is kept in `data/phone.json`.
-- If ntfy can't be reached it is tried 3 more times, over about 45 seconds; then the page and the log say the phone wasn't rung.
+**Ring my phone** (Android). An alert or algo with it ticked rings the phone when a rule is met or something fails, also with the page closed. Not for orders sent or filled. The phone's [ntfy](https://ntfy.sh) app keeps a connection to this computer over the Wi-Fi; nothing goes through the internet.
+- **📱 Phone** in the Algos and Alerts toolbars turns it on and shows a code: scan it with the phone's camera and open the link. The button says whether the phone is connected. **New code** cuts off phones that had the last one.
+- In ntfy, **Settings → Keep alerting for highest priority** makes it ring until dismissed, at the phone's alarm volume.
+- The server has to be running, the computer awake, and the phone on the same network. A phone that is away gets the message when it is back, within 12 hours, unless the server was restarted meanwhile; the page and the log say it wasn't rung.
+- The phone keeps this computer's address. If the router gives it another one, the dialog says so: scan again (or reserve the address in the router).
+- Windows Firewall has to allow Python in on the network's type (public or private). Some shared Wi-Fi networks keep devices apart; the phone's own hotspot works.
+- While it is on, `PHONE_PORT` is open to the network. It only gives messages to who knows the topic in the code; the app itself isn't reachable there. It is plain HTTP. The topic is kept in `data/phone.json`.
 
 **Older algos** are converted on load: the old entry types and built-in exit rules become the formulas above, joined by OR. The per-leg stop and the group A vs B rule no longer exist; the algo's log says when one was dropped.
 

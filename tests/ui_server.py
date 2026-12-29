@@ -3,11 +3,11 @@ NIFTY's last expiry has a lot of 75, the others 65 (as when the exchange changes
   GET /test/price?name=NIFTY&p=26000   this underlying is at p now (its futures and options follow)
   GET /test/broker?symbol=&side=&how=  how the next orders on it go: refuse | rest | "" (as usual)
   GET /test/whose                      its DATA_DIR
-  GET /test/ntfy                       what the phone was sent (a POST is ntfy taking a message; topic "refused": it doesn't)
   GET /test/reset                      no algos, baskets, strategies, orders or positions, the first watchlists and prices"""
 import datetime as dt
 import functools
 import os
+import socket
 import sys
 from pathlib import Path
 
@@ -18,19 +18,19 @@ NOW = dt.datetime(2026, 12, 28, 11, 0, tzinfo=dt.timezone(dt.timedelta(hours=5, 
 time_machine.travel(NOW, tick=True).start()
 
 dotenv.load_dotenv = lambda *a, **k: False  # .env is never read
-os.environ.update(DATA_PROVIDER="mock", BROKER="paper", ALLOW_LIVE_ORDERS="false", PAPER_PORT="0", ACCOUNT="", HEDGE_WAIT="4",
-                  NTFY_SERVER=f"http://127.0.0.1:{os.environ['PORT']}/test/ntfy")
+os.environ.update(DATA_PROVIDER="mock", BROKER="paper", ALLOW_LIVE_ORDERS="false", PAPER_PORT="0", ACCOUNT="", HEDGE_WAIT="4", NTFY_SERVER="", PHONE_HOST="127.0.0.1")
+with socket.socket() as _s:
+    _s.bind(("127.0.0.1", 0))
+    os.environ["PHONE_PORT"] = str(_s.getsockname()[1])
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
 import uvicorn  # noqa: E402
-
-from fastapi.responses import JSONResponse  # noqa: E402
 
 from backend import baskets, config, main, phone, strategies, watchlists  # noqa: E402
 from backend.providers import ProviderError, mock  # noqa: E402
 
 assert main.broker is main.paper and not config.ALLOW_LIVE_ORDERS and "data-test" in config.DATA_DIR.parts
-feed, RULES, RUNG = main.data, {}, []
+feed, RULES = main.data, {}
 _place = main.paper.place_order
 feed._rng.gauss = lambda *a: 0.0  # no random moves
 mock.years_to_expiry = functools.cache(mock.years_to_expiry)  # nor time decay: a limit at the price just read would not fill
@@ -62,9 +62,10 @@ def reset():
         e._save()
     for b in baskets.all_baskets():
         baskets.delete(b["id"])
-    for s in (strategies, watchlists, phone):
+    for s in (strategies, watchlists):
         s.FILE.unlink(missing_ok=True)
-    RULES.clear(), RUNG.clear()
+    RULES.clear()
+    phone.turn(False)
     main.paper.reset()
     for t, p in START.items():
         feed._state[t]["price"] = p
@@ -82,6 +83,7 @@ def place(inst, side, qty, order_type, price, trigger_price, product, tag=None):
 
 
 main.paper.place_order = place
+phone.GRACE = 2
 _load = feed.load_instruments
 
 
@@ -104,16 +106,7 @@ def whose():
     return {"dir": os.environ["DATA_DIR"]}
 
 
-def ntfy(body: dict):
-    if body["topic"] == "refused":
-        return JSONResponse({"code": 40301, "error": "forbidden"}, 403)
-    RUNG.append(body)
-    return {"id": "x"}
-
-
-main.app.add_api_route("/test/ntfy", ntfy, methods=["POST"])
-main.app.router.routes.insert(0, main.app.router.routes.pop())
-for path, fn in (("/test/ntfy", lambda: RUNG), ("/test/whose", whose), ("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
+for path, fn in (("/test/whose", whose), ("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
     main.app.add_api_route(path, fn)
     main.app.router.routes.insert(0, main.app.router.routes.pop())  # before the page's catch-all
 uvicorn.run(main.app, host="127.0.0.1", port=config.PORT, log_level="warning")
