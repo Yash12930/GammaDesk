@@ -19,12 +19,12 @@ import math
 import threading
 import time
 from collections import OrderedDict
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, time as clock, timedelta
 from typing import Callable, Optional
 
 from .config import DATA_DIR
 from .forward import current_rate, forward, mid
-from .greeks import IST, implied_vol, now_ist, years_to_expiry
+from .greeks import IST, implied_vol, now_ist, trading_close, years_to_expiry
 
 log = logging.getLogger("analytics")
 
@@ -167,7 +167,7 @@ class Analytics:
     # -- helpers ------------------------------------------------------------
     def _live(self, inst, rows: Optional[list]) -> Optional[list]:
         """A session series ending with the tick feed's latest price and OI, as the current 5-minute candle so far
-        (only while the instrument trades: weekdays 09:15-15:30, MCX 09:00-23:30)."""
+        (only while the instrument trades: weekdays 09:15 to trading_close, MCX 09:00-23:30)."""
         if not rows or not inst:
             return rows
         q = self.hub.latest.get(inst.token) or {}
@@ -175,9 +175,8 @@ class Analytics:
         if not ts or not ltp or time.time() - ts > 120:
             return rows
         t = datetime.fromtimestamp(ts, IST)
-        hm = (t.hour, t.minute)
-        open_, close = ((9, 0), (23, 30)) if inst.exchange == "MCX" else ((9, 15), (15, 30))
-        if t.weekday() >= 5 or not open_ <= hm < close:
+        open_, close = (clock(9, 0), clock(23, 30)) if inst.exchange == "MCX" else (clock(9, 15), trading_close(inst, t.date()))
+        if t.weekday() >= 5 or not open_ <= t.time() < close:
             return rows
         b = int(ts) - int(ts) % INTRADAY_STEP
         last = rows[-1]

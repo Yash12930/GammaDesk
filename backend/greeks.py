@@ -8,8 +8,11 @@ from __future__ import annotations
 import math
 from datetime import date, datetime, time, timedelta, timezone
 
+from .instruments import INDEX_ORDER
+
 IST = timezone(timedelta(hours=5, minutes=30))
-EXPIRY_TIME = time(15, 30)
+EXPIRY_TIME = time(15, 30)  # NSE / BSE: the underlying's continuous trading ends, and with it what expiring contracts settle on
+FNO_CLOSE = time(15, 45)    # NSE / BSE futures and options
 YEAR_SECONDS = 365.0 * 24 * 3600
 
 
@@ -33,10 +36,22 @@ def _us_dst(d: date) -> bool:
 
 
 def expiry_close(expiry: date, exchange: str = "NFO") -> time:
-    """When a contract stops trading on its expiry day: 15:30 for NSE/BSE, MCX's evening close otherwise."""
+    """When what a contract settles at on its expiry day is known, so its time value is gone: 15:30 for NSE/BSE (the
+    average of 15:00-15:30), MCX's evening close otherwise. When it stops trading: trading_close."""
     if exchange == "MCX":
         return time(23, 30) if _us_dst(expiry) else time(23, 55)
     return EXPIRY_TIME
+
+
+def trading_close(inst, day: date) -> time:
+    """When an instrument stops trading that day (SEBI circular of 15 October 2026, from 7 December 2026): stocks and
+    indices 15:30 (the closing auction after it is not continuous trading), NSE / BSE futures and options 15:45, but
+    an index's on their expiry day 15:30. A stock's go on until 15:45 on theirs too."""
+    if inst.exchange == "MCX":
+        return expiry_close(day, "MCX")
+    if inst.expiry is None or (inst.expiry == day and inst.name in INDEX_ORDER):
+        return time(15, 30)
+    return FNO_CLOSE
 
 
 # The market's clock. While the session is shut (nights, weekends, holidays) prices are frozen at the last close, so

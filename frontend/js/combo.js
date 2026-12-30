@@ -410,12 +410,12 @@ function onTicks() {
   if (ticks.some((t) => !t?.ltp)) return;
   let i = D.rows.length - 1;
   const last = D.rows[i], now = Math.floor(Math.max(...ticks.map((t) => t.ts || Date.now() / 1000))) + IST;
-  const at = barAt(now, last[0], D.interval, hours(D.legs[0])[0]);
+  const at = barAt(now, last[0], D.interval, hours(D.legs[0], now)[0]);
   const prices = [ticks.reduce((s, t, k) => s + D.weights[k] * t.ltp, 0), ...ticks.map((t) => t.ltp)];
   const before = last.slice(1).map((c) => c?.[3]);
   const moved = prices.some((v, k) => before[k] != null && Math.abs(v - before[k]) > 1e-6);
   if (!moved) return;
-  const fresh = at > last[0] && trading(D.legs[0], now);
+  const fresh = at > last[0] && D.legs.some((l) => trading(l, now));  // one that expires today can stop before the rest
   if (fresh) {  // the next candle
     D.rows.push([at, ...prices.map((v) => new Array(4).fill(v))]);
     index.set(at, ++i);

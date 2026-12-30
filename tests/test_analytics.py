@@ -140,11 +140,12 @@ def test_the_live_point(w, a):
 
 
 @pytest.mark.parametrize("when,exchange,live", [
-    ("2026-12-28T09:14", "NFO", False), ("2026-12-28T09:15", "NFO", True), ("2026-12-28T15:29", "NFO", True), ("2026-12-28T15:30", "NFO", False),
+    ("2026-12-28T09:14", "NFO", False), ("2026-12-28T09:15", "NFO", True), ("2026-12-28T15:44", "NFO", True), ("2026-12-28T15:45", "NFO", False),
+    ("2026-12-28T15:29", "NSE", True), ("2026-12-28T15:30", "NSE", False), ("2026-12-29T15:29", "NFO", True), ("2026-12-29T15:44", "NFO", False),
     ("2026-12-28T09:00", "MCX", True), ("2026-12-28T23:29", "MCX", True), ("2026-12-28T23:30", "MCX", False), ("2026-12-26T12:00", "NFO", False),
 ])
 def test_the_live_point_only_in_the_session(w, a, when, exchange, live):
-    i = w.fut("GOLD") if exchange == "MCX" else w.fut()
+    i = w.fut("GOLD") if exchange == "MCX" else w.stock() if exchange == "NSE" else w.opt(26000)  # expires on the 29th
     w.clock.to(dt.datetime.fromisoformat(when).replace(tzinfo=IST))
     w.price(i, 100)
     rows = [(at(8, 0, 25), 90, 500)]

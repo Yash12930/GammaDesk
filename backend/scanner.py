@@ -59,12 +59,13 @@ DAILY_SPAN = HISTORY_DAYS + 30            # calendar days fetched: still reachin
 
 
 def last_close(exchange: str, now: datetime) -> float:
-    """When the latest weekday session before today closed (NSE / BSE 15:30, MCX 23:30), plus a margin for the
-    day's candle to be final. Daily closes fetched after it hold every session a days scan needs."""
+    """When the latest weekday session before today closed (NSE / BSE: F&O 15:45, stocks at the closing price
+    until 16:00; MCX 23:30), plus a margin for the day's candle to be final. Daily closes fetched after it hold every
+    session a days scan needs."""
     d = now.date() - timedelta(days=1)
     while d.weekday() >= 5:
         d -= timedelta(days=1)
-    h, m = (23, 45) if exchange == "MCX" else (15, 45)
+    h, m = (23, 45) if exchange == "MCX" else (16, 15)
     return datetime(d.year, d.month, d.day, h, m, tzinfo=IST).timestamp()
 
 

@@ -212,10 +212,17 @@ function firstOf(tsShifted) {
 }
 
 export const dayOf = (t) => Math.floor(t / 86400);
-// an instrument's trading hours, IST seconds of the day; whether it trades at t (shifted to IST)
-export const hours = (x) => (x.exchange === "MCX" ? [9 * 3600, 23 * 3600 + 55 * 60] : [9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60]);
+const INDICES = ["NIFTY", "BANKNIFTY", "FINNIFTY", "MIDCPNIFTY", "NIFTYNXT50", "SENSEX", "BANKEX", "SENSEX50"];
+// an instrument's trading hours on the day of t (shifted to IST), IST seconds of the day: NSE / BSE futures and options
+// until 15:45, but an index's on their expiry day, and stocks and indices, until 15:30 (the server's trading_close);
+// whether it trades at t
+export function hours(x, t) {
+  if (x.exchange === "MCX") return [9 * 3600, 23 * 3600 + 55 * 60];
+  const over = !x.expiry || (INDICES.includes(x.name) && x.expiry === new Date(t * 1000).toISOString().slice(0, 10));
+  return [SESSION_OPEN, 15 * 3600 + (over ? 30 : 45) * 60];
+}
 export function trading(x, t) {
-  const [open, close] = hours(x), tod = t % 86400, weekday = (dayOf(t) + 3) % 7;  // 0 = Monday
+  const [open, close] = hours(x, t), tod = t % 86400, weekday = (dayOf(t) + 3) % 7;  // 0 = Monday
   return weekday < 5 && tod >= open && tod < close;
 }
 // the stamp of the bar a moment falls in, on the grid of the bars already there (last: the latest one's; open: the

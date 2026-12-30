@@ -7,6 +7,7 @@ from conftest import IST, NOW, real_wait
 
 from backend import config, forward as fw
 from backend import greeks as g
+from backend.models import Instrument
 
 D = dt.date
 
@@ -43,6 +44,24 @@ def test_at_and_after_expiry():
 def test_mcx_closes_later_in_the_american_winter():
     assert g.expiry_close(D(2026, 12, 1), "MCX") == dt.time(23, 55) and g.expiry_close(D(2026, 7, 1), "MCX") == dt.time(23, 30) and g.expiry_close(D(2026, 7, 1)) == dt.time(15, 30)
     assert [g._us_dst(d) for d in (D(2026, 3, 7), D(2026, 3, 8), D(2026, 10, 31), D(2026, 11, 1))] == [False, True, True, False]
+
+
+@pytest.mark.parametrize("exchange,name,expiry,close", [
+    ("NSE", "RELIANCE", None, "15:30"), ("BSE", "RELIANCE", None, "15:30"), ("INDEX", "NIFTY", None, "15:30"),
+    ("NFO", "NIFTY", "2026-12-29", "15:30"), ("BFO", "SENSEX", "2026-12-29", "15:30"),    # an index's, expiring that day
+    ("NFO", "NIFTY", "2027-01-05", "15:45"), ("BFO", "SENSEX", "2026-12-31", "15:45"),
+    ("NFO", "RELIANCE", "2026-12-29", "15:45"), ("NFO", "RELIANCE", "2027-01-26", "15:45"),  # a stock's, that day too
+    ("MCX", "GOLD", "2026-12-29", "23:55"),
+])
+def test_when_trading_stops(exchange, name, expiry, close):
+    """SEBI circular HO/47/11/11(3)2025-MRD-POD2/I/23843/2026, 4.2.4 and 4.2.5."""
+    kind = "FUT" if expiry else "IDX" if exchange == "INDEX" else "EQ"
+    i = Instrument(1, name, exchange, name, kind, expiry=expiry and D.fromisoformat(expiry))
+    assert f"{g.trading_close(i, D(2026, 12, 29)):%H:%M}" == close
+
+
+def test_what_expires_settles_on_the_price_until_half_past_three():
+    assert g.expiry_close(D(2026, 12, 29)) == dt.time(15, 30)  # a stock's option trades on, but has no time value left
 
 
 @pytest.fixture

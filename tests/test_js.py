@@ -12,8 +12,9 @@ import pytest
 from conftest import CLEAN_ENV, DATA, IST, ROOT
 
 from backend.algos.atm import _to_tick
-from backend.greeks import bs_price, expiry_close, greeks, years_to_expiry
-from backend.models import price_error
+from backend.greeks import bs_price, expiry_close, greeks, trading_close, years_to_expiry
+from backend.instruments import INDEX_ORDER
+from backend.models import Instrument, price_error
 
 try:
     import nodejs_wheel
@@ -112,6 +113,16 @@ def test_time_to_expiry():
     days = [dt.date(2026, 12, 27), dt.date(2026, 12, 28), dt.date(2026, 12, 29), dt.date(2027, 6, 24)]
     got = js("bs.js", "d.map(([iso, close, at]) => m.yearsTo(iso, at * 1000, close))", [[d.isoformat(), f"{expiry_close(d, x):%H:%M}", now.timestamp()] for d in days for x in ("NFO", "MCX")])
     assert got == pytest.approx([years_to_expiry(d, now, x) for d in days for x in ("NFO", "MCX")], abs=1e-12)
+
+
+def test_trading_hours():
+    day, later = dt.date(2026, 12, 29), dt.date(2027, 1, 26)
+    insts = [Instrument(1, n, x, n, "FUT" if e else "EQ", expiry=e) for n in [*INDEX_ORDER, "RELIANCE"] for x, e in (("NSE", None), ("NFO", day), ("BFO", day), ("NFO", later))]
+    insts.append(Instrument(1, "GOLD", "MCX", "GOLD", "FUT", expiry=later))
+    at = int(dt.datetime(2026, 12, 29, tzinfo=dt.timezone.utc).timestamp())  # the page's times are shifted to IST
+    got = js("chart.js", "d.x.map((i) => [m.hours(i, d.at + 43200)[1], ...[-60, 0].map((s) => m.trading(i, d.at + m.hours(i, d.at)[1] + s))])", {"x": [i.to_dict() for i in insts], "at": at})
+    ends = [trading_close(i, day) for i in insts]
+    assert got == [[t.hour * 3600 + t.minute * 60, True, False] for t in ends]
 
 
 def test_prices_on_the_tick():

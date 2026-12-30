@@ -351,7 +351,7 @@ function paintStats() {
 }
 
 // ---------------------------------------------------------------- live
-const barTime = (t) => barAt(t, D.t[D.t.length - 1], D.interval, Math.max(hours(D.inst.a)[0], hours(D.inst.b)[0]));
+const barTime = (t) => barAt(t, D.t[D.t.length - 1], D.interval, Math.max(hours(D.inst.a, t)[0], hours(D.inst.b, t)[0]));
 
 function onTicks() {
   const tick = { a: Feed.get(D.inst.a.token), b: Feed.get(D.inst.b.token) };

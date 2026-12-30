@@ -8,7 +8,7 @@ import time
 from datetime import date, datetime, timedelta, timezone
 
 from ..config import RISK_FREE_RATE
-from ..greeks import IST, bs_price, now_ist, years_to_expiry
+from ..greeks import FNO_CLOSE, IST, bs_price, now_ist, trading_close, years_to_expiry
 from ..hub import normalize_tick
 from ..instruments import mcx_multiplier
 from ..models import Instrument
@@ -81,8 +81,8 @@ def _mcx_expiries(today: date, n: int) -> list[tuple[date, date]]:
     return out
 
 
-def _bar_times(start: datetime, end: datetime, step: timedelta, daily: bool) -> list[datetime]:
-    """Bar open times over weekday market sessions (09:15-15:30 IST) between start and end."""
+def _bar_times(inst: Instrument, start: datetime, end: datetime, step: timedelta, daily: bool) -> list[datetime]:
+    """Bar open times over weekday market sessions (09:15 to trading_close; MCX the same as F&O) between start and end."""
     out: list[datetime] = []
     d = start.date()
     while d <= end.date():
@@ -91,7 +91,7 @@ def _bar_times(start: datetime, end: datetime, step: timedelta, daily: bool) -> 
             if daily:
                 out.append(t)
             else:
-                close_t = t.replace(hour=15, minute=30)
+                close_t = datetime.combine(d, FNO_CLOSE if inst.exchange == "MCX" else trading_close(inst, d), tzinfo=IST)
                 while t < close_t and t <= end:
                     out.append(t)
                     t += step
@@ -312,7 +312,7 @@ class MockProvider(Provider):
                 "10m": timedelta(minutes=10), "15m": timedelta(minutes=15), "30m": timedelta(minutes=30),
                 "1h": timedelta(hours=1), "1D": timedelta(days=1)}[interval]
         daily = interval == "1D"
-        times = _bar_times(start.astimezone(IST), end.astimezone(IST), step, daily)[-3000:]
+        times = _bar_times(inst, start.astimezone(IST), end.astimezone(IST), step, daily)[-3000:]
         rng = random.Random(inst.token * 31 + len(interval))
         vol = self._underlying(inst)["vol"] if inst.kind in ("IDX", "EQ", "FUT") else 0.6
         bar_vol = vol * math.sqrt(step.total_seconds() / (6.25 * 3600) / 252) if not daily else vol / math.sqrt(252)

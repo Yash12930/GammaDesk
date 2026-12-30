@@ -41,7 +41,8 @@ export function greeks(S, K, T, r, sigma, isCall) {
 
 const YEAR_MS = 365 * 24 * 3600 * 1000;
 
-// expiry at the exchange's close, IST (15:30 for NSE/BSE; MCX sends its own, e.g. "23:30")
+// when what expiring contracts settle at is known, IST (15:30 for NSE/BSE, though stock F&O trades until 15:45;
+// MCX sends its own, e.g. "23:30")
 export function expiryTime(iso, close = "15:30") {
   return new Date(`${iso}T${close}:00+05:30`).getTime();
 }
