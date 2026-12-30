@@ -1103,6 +1103,28 @@ def test_movers_sorted(p):
     p.until(names, [])
 
 
+def test_movers_in_months(p):
+    p.tab("movers"), p.click("#mv-direction", "Either way"), p.set("#mv-pct", "0"), p.click("#mv-unit", "months")
+    assert p.js("T.all('#mv-minute-presets button').map(b=>b.innerText)") == list("123456")
+    p.click("#mv-minute-presets", "6")
+    p.until(lambda: p.text("#mv-table th:nth-child(3)"), "Close 6 months ago")
+    p.until("T.all('#mv-table tr.click').length", lambda n: n > 20, 25)
+    assert "since the close 6 months ago" in p.text("#mv-status") and p.js("document.querySelector('#mv-table tr.click td:nth-child(3)').title") == "Close on 2026-06-26"
+    p.set("#mv-minutes", "7"), p.until(lambda: p.text("#mv-status"), "Months must be 1–6; percent 0 or more.")
+    p.open(fresh=False), p.tab("movers")
+    assert p.js("[document.querySelector('#mv-unit .on').innerText,document.getElementById('mv-minutes').value]") == ["months", "6"]
+
+
+def test_a_candle_a_month(p):
+    p.tab("chart"), p.idle(), p.click("#chart-intervals", "1mo")
+    times = "(window.__series[0].data||[]).map(b=>new Date(b.time*1000).toISOString().slice(0,10))"
+    t = p.until(times, lambda t: len(t) > 60 and all(x.endswith("-01") for x in t))
+    assert t[-1] == "2026-12-01" and t[-2] == "2026-11-01"
+    p.server.get("/test/price", name="NIFTY", p=26400)  # this month's candle, not a new one
+    p.until("window.__series[0].data.at(-1).close", 26400)
+    assert p.js(times) == t
+
+
 def test_a_click_opens_the_chart(p):
     p.js("T.all('.wl-row')[3].click()")
     p.until("document.getElementById('view-chart').classList.contains('active')")
@@ -1612,6 +1634,53 @@ def test_saved_strategies(p, st):
     st2.btn("del"), p.toast("Pick a saved strategy")
 
 
+def test_an_expired_strategy(p, st):
+    leg = {"side": "SELL", "kind": "CE", "expiry": "2026-12-22", "strike": 26000, "lots": 1, "entry": 150, "mark": 140, "lot_size": 65, "multiplier": 1}
+    old = [leg, {**leg, "kind": "PE", "entry": 120}]
+    save = lambda name, legs, und="NIFTY": p.server.post("/api/strategies", {"name": name, "underlying": und, "legs": legs})
+    a, b = save("over", old), save("half", [leg, {**leg, "expiry": "2026-12-29", "side": "BUY"}])
+    unknown = save("unknown", [{**leg, "expiry": "2026-11-18", "kind": "FUT", "strike": None, "lot_size": 100}], "CRUDEOIL")
+    und = a["legs"][0]["settle"]["und"]
+    worth = [max(und - 26000, 0), max(26000 - und, 0)]
+    final = 65 * (150 - worth[0] + 120 - worth[1])
+    assert p.server.get("/api/strategies/pnl")[a["id"]]["pnl"] == pytest.approx(final, abs=1)
+    p.open(fresh=False)
+    st = Strategy(p)
+    assert p.js("[...document.querySelectorAll('#st-saved option')].map(o=>o.text)")[1:] == ["over · NIFTY · expired", "half · NIFTY", "unknown · CRUDEOIL · expired"]
+    p.set("#st-saved", a["id"]), p.until(lambda: len(st.rows()), 2)
+    c = p.until(st.cards, lambda c: "final p&l" in c)
+    assert num(c["final p&l"]) == pytest.approx(final, abs=1) and num(c["max profit"]) == pytest.approx(65 * 270, abs=1) and c["max loss"] == "Unlimited"
+    assert num(c["since saved"]) == pytest.approx(65 * (280 - sum(worth)), abs=1) and "prob. of profit" not in c and c["breakeven(s)"] == "25730.00 / 26270.00"
+    assert st.cards("greeks") == {"expired": "22 Dec 26", "settled at": f"{und:.2f}"} and all(r["ltp"].startswith("settled") for r in st.rows())
+    p.click("#st-views", "Table")
+    assert p.js("T.all('#st-ptable th').map(x=>x.innerText)") == ["Spot", "Chg", "Chg %", "P&L expiry"]
+    p.click("#st-views", "Payoff")
+    st.btn("place"), p.toast("No legs to place")
+    # another exit typed for one; saved again, and both as they were settled when loaded
+    p.answer = "10"
+    st.act(0, "Set the exit"), p.until(lambda: st.rows()[0]["ltp"], "exit 10.00")
+    assert num(st.rows()[0]["pnl"]) == pytest.approx(65 * 140, abs=1)
+    p.answer = "over"
+    st.btn("save"), p.toast('Saved "over"')
+    s = next(x for x in p.server.get("/api/strategies") if x["id"] == a["id"])
+    assert [x.get("exit") for x in s["legs"]] == [10, None] and [x["mark"] for x in s["legs"]] == [140, 140]
+    # one leg over, the other still trading: what the first was settled at is booked
+    p.answer = True
+    p.set("#st-saved", b["id"]), p.until(st.cards, lambda c: "prob. of profit" in c)
+    assert num(st.cards()["booked (closed legs)"]) == pytest.approx(65 * (150 - worth[0]), abs=1) and num(st.cards("greeks")["delta"]) > 0
+    st.btn("compare"), p.until("T.all('.cmp-table th').map(x=>x.innerText)", ["", "Current", "half"])  # not the expired one
+    p.click(".modal.cmp", "Close"), st.btn("portfolio")
+    r = p.until("T.all('.modal tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))", lambda r: len(r) > 3 and "…" not in r[1])
+    assert [x[3] for x in r[1:4]] == ["2 expired", "1 open · 1 expired", "1 expired"] and "*" in r[3][5]
+    p.click(".modal", "Close")
+    # nobody knows what it was settled at: an exit typed does
+    p.set("#st-saved", unknown["id"]), p.until(lambda: [x["ltp"] for x in st.rows()], ["expired"])
+    p.until(lambda: p.text("#st-summary"), lambda t: "Without 1 expired leg(s): no settlement price" in t)
+    assert st.rows()[0]["pnl"] == "-"
+    p.answer = "140"
+    st.act(0, "Set the exit"), p.until(lambda: num(st.cards()["booked (all legs closed)"]), 1000)
+
+
 def test_another_underlying(p, st):
     st.template("Long Call", 1)
     p.answer = False
@@ -2002,7 +2071,7 @@ def test_the_strategy_chart(p):
     price = lambda i: num(p.text(f".cb-leg[data-i='{i}'] b"))
     pick = lambda i, n, v: (p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[%d],%s)" % (i, n, browser.json.dumps(v))), p.idle())
     p.until(names, ["26150 CE + 26150 PE"])  # at first: the ATM straddle, combined only
-    assert [x[0:3] + x[4:] for x in legs()] == [["B", "1", "CE", "26150"], ["B", "1", "PE", "26150"]]
+    assert [x[0:3] + x[4:] for x in legs()] == [["B", "1", "CE", "ATM · 26150"], ["B", "1", "PE", "ATM · 26150"]]
     p.until(lambda: num(p.text("#cb-now")), lambda v: v == pytest.approx(price(0) + price(1), abs=0.01))
     assert "O " in text() and num(p.js("T.all('.cb-chart .chart-legend b')[3].innerText")) == pytest.approx(price(0) + price(1), abs=0.01)
     # the legs too, then one alone, as a line and as candles
@@ -2023,7 +2092,7 @@ def test_the_strategy_chart(p):
     p.set(".cb-leg[data-i='1'] input[type=number]", "1.5"), p.toast("Lots: a whole number")
     p.idle(), pick(1, 2, "26300"), p.until(names, ["26150 CE − 2 × 26300 PE"])
     pick(0, 0, "FUT"), p.until(lambda: p.js(names)[0], lambda t: t.startswith("FUT "))
-    pick(0, 0, "CE"), p.until(lambda: legs()[0][4], "26150")
+    pick(0, 0, "CE"), p.until(lambda: legs()[0][4], "ATM · 26150")
     # another day's candles, a third leg, one taken out; all remembered
     p.click("#cb-interval", "1D"), p.idle(), p.click(".cb-legs", "+ Add leg"), p.until(lambda: len(legs()), 3)
     p.idle(), p.js("document.querySelector('.cb-leg[data-i=\"0\"] .act').click()"), p.until(lambda: len(legs()), 2)
@@ -2037,8 +2106,50 @@ def test_the_strategy_chart(p):
     p.click("#an-mode", "OI"), p.until("T.all('#an-oi .an-card').length", 4)
 
 
+def test_the_strategy_chart_follows_the_atm(p):
+    p.tab("analytics"), p.click("#an-mode", "Strategy")
+    names = "T.all('.cb-chart .name').map(x=>x.innerText)"
+    strikes = "T.all('.cb-leg[data-i]').map(x=>x.querySelectorAll('select')[2].selectedOptions[0].text)"
+    pick = lambda i, n, v: (p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[%d],%s)" % (i, n, browser.json.dumps(v))), p.idle())
+    p.until(names, ["26150 CE + 26150 PE"]), p.idle()
+    # one strike below it, and one that stays where it is
+    p.click(".cb-legs", "+ Add leg"), p.until(strikes, ["ATM · 26150", "ATM · 26150", "ATM +1 · 26200"]), p.idle()
+    pick(1, 2, "atm-1"), pick(2, 2, "26300"), p.until(names, ["26150 CE + 26100 PE + 26300 CE"])
+    assert p.js("[...document.querySelectorAll('.cb-leg[data-i=\"0\"] optgroup')].map(g=>g.label)") == ["Follows the ATM", "Fixed strike"]
+    assert p.js(strikes) == ["ATM · 26150", "ATM −1 · 26100", "26300"]
+    p.click("#cb-interval", "15m"), p.idle()
+    p.server.get("/test/price", name="NIFTY", p=26390)
+    p.until(names, ["26400 CE + 26350 PE + 26300 CE"], 15)
+    assert p.js(strikes) == ["ATM · 26400", "ATM −1 · 26350", "26300"]
+    now = p.server.get("/api/quotes", tokens=",".join(str(t) for t in p.js("JSON.parse(localStorage.combo).legs.map(l=>l.token)")))
+    p.until(lambda: num(p.text("#cb-now")), lambda v: v == pytest.approx(sum(x["ltp"] for x in now.values()), abs=0.02))
+    # taken up again: still following, at the strike it is by then; a commodity too
+    p.server.get("/test/price", name="NIFTY", p=26150)
+    p.open(fresh=False), p.tab("analytics"), p.click("#an-mode", "Strategy")
+    p.until(names, ["26150 CE + 26100 PE + 26300 CE"])
+    pick(0, 2, "26150"), p.until(strikes, ["26150", "ATM −1 · 26100", "26300"])
+    p.set("#cb-name", "CRUDEOIL"), p.until(strikes, lambda s: len(s) == 2 and all(x.startswith("ATM · ") for x in s))
+
+
+def test_an_atm_leg_that_cannot_follow(p):
+    """Its strike isn't listed at the new ATM: the others go on, and the page says so."""
+    p.tab("analytics"), p.click("#an-mode", "Strategy")
+    names = "T.all('.cb-chart .name').map(x=>x.innerText)"
+    p.until(names, ["26150 CE + 26150 PE"]), p.idle()
+    p.click(".cb-legs", "+ Add leg"), p.until(names, ["26150 CE + 26150 PE + 26200 CE"]), p.idle()
+    p.js("(()=>{const f=window.fetch;window.__f=f;window.fetch=async(u,...a)=>String(u).includes('/api/atm')&&String(u).includes('steps=1')?new Response(JSON.stringify({detail:\"that strike isn't listed\"}),{status:400}):f(u,...a)})()")
+    p.server.get("/test/price", name="NIFTY", p=26390)
+    p.until(names, ["26400 CE + 26400 PE + 26200 CE"], 15)
+    said = "document.getElementById('view-analytics').innerText.includes(\"ATM +1 CE stays at 26200: that strike isn't listed\")"
+    p.until(said)
+    p.js("(()=>{window.fetch=window.__f})()")
+    p.until(names, ["26400 CE + 26400 PE + 26450 CE"], 15), p.until("!" + said)
+
+
 def test_the_strategy_charts_table(p):
     p.tab("analytics"), p.click("#an-mode", "Strategy"), p.until("T.all('.cb-table tbody tr').length", 100), p.idle()
+    for i in (0, 1):
+        p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[2],'26150')" % i), p.idle()
     table = lambda: p.js("T.all('.cb-table tr').map(r=>[...r.cells].map(c=>c.innerText.trim()))")
     head, new, old = table()[:3]
     assert head == ["Time", "Combined", "Chg", "Chg %", "Open", "High", "Low", "26150 CE", "26150 PE"] and new[0] == "28 Dec 11:00" and old[0] == "28 Dec 10:55"
@@ -2072,6 +2183,8 @@ def test_the_strategy_charts_table(p):
 def test_the_strategy_chart_follows_the_price(p):
     p.tab("analytics"), p.click("#an-mode", "Strategy"), p.click("#cb-style", "Line")
     p.until("T.all('.cb-chart .name').length"), p.idle()
+    for i in (0, 1):
+        p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[2],'26150')" % i), p.idle()
     at = "(()=>{const s=window.__series.at(-1).data.at(-1);return s&&s.value})()"
     p.until(at)
     p.server.get("/test/price", name="NIFTY", p=26400)

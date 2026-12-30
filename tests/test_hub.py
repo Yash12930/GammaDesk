@@ -187,6 +187,29 @@ def test_a_file_that_is_not_right_means_none_are_used(files, last, why):
     assert real_wait(lambda: files.table() or _sleep(0.001))  # tried again later
 
 
+def test_the_older_sessions_follow(files, monkeypatch):
+    monkeypatch.setattr(dayfiles, "FIRST", 2)
+    files.web.update({d: nse(d, [("AAA", "EQ", 9, 10, "I1")]) for d in DAYS[1:]})
+    files.table()
+    assert real_wait(lambda: files.error) and "2026-12-22" in files.error  # the oldest isn't to be had
+    t = files.table()
+    assert t.sessions == ["2026-12-23", "2026-12-24"] and t.older and not files.loading and set(files.asked_days[:2]) == set(DAYS[1:])
+    assert real_wait(lambda: not files.table().older or _sleep(0.001))  # given up, after a few tries: asked of the broker from then on
+    files.web[DAYS[0]] = nse(DAYS[0], [("AAA", "EQ", 9, 10, "I1")])
+    assert real_wait(lambda: len(files.table().sessions) == 3 or _sleep(0.001))  # tried again later
+    assert files.table().closes["AAA"] == [10, 10, 10] and files.asked_days.count(DAYS[1]) == 1
+
+
+def test_usable_before_the_older_ones_are_there(files, monkeypatch):
+    monkeypatch.setattr(dayfiles, "FIRST", 2)
+    files.web.update({d: nse(d, []) for d in DAYS})
+    seen, load = [], files._load
+    monkeypatch.setattr(files, "_load", lambda d: (seen.append(files._table) if d == DAYS[0] and not seen else None) or load(d))
+    files.table()
+    assert real_wait(lambda: files.table() and len(files.table().sessions) == 3)
+    assert seen[0].older and len(seen[0].sessions) == 2
+
+
 def test_no_calendar(files, w, monkeypatch):
     monkeypatch.setattr(w.feed, "candles", lambda *a: [])
     files.table()

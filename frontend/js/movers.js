@@ -25,13 +25,13 @@ let lastData = null;
 
 const KEY = "movers-settings";
 const remembered = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };  // a bad value: as at first
-const S = Object.assign({ universe: "fno", minutes: 5, hours: 3, days: 5, unit: "min", pct: 2, direction: "up", auto: true, sort: null }, remembered());
+const S = Object.assign({ universe: "fno", minutes: 5, hours: 3, days: 5, months: 1, unit: "min", pct: 2, direction: "up", auto: true, sort: null }, remembered());
 const REFRESH_MS = 2000;
-const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20] };
-const FIELD = { min: "minutes", hours: "hours", days: "days" };  // "open" has no number
-const UNIT_NAME = { min: "Minutes", hours: "Hours", days: "Days" };
-let busy = false, active = false, maxMinutes = 1440, maxDays = 30;
-const unitMax = () => (S.unit === "days" ? maxDays : S.unit === "hours" ? maxMinutes / 60 : maxMinutes);
+const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20, 30, 60], months: [1, 2, 3, 4, 5, 6] };
+const FIELD = { min: "minutes", hours: "hours", days: "days", months: "months" };  // "open" has no number
+const UNIT_NAME = { min: "Minutes", hours: "Hours", days: "Days", months: "Months" };
+let busy = false, active = false, maxMinutes = 1440, maxDays = 120, maxMonths = 6;
+const unitMax = () => (S.unit === "months" ? maxMonths : S.unit === "days" ? maxDays : S.unit === "hours" ? maxMinutes / 60 : maxMinutes);
 const hm = (m) => (m >= 60 && m % 60 === 0 ? `${m / 60} h` : m > 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${m} min`);
 let cells = new Map();   // token -> {ltp, change, change_pct, day_change, day_change_pct, ref}
 
@@ -54,7 +54,7 @@ let order = "";          // the rows on screen: columns, then tokens in order
 export async function initMovers() {
   let meta = { universes: { fno: "F&O stocks (NSE)" }, max_minutes: 1440 };
   try { meta = await api("/api/scanner/universes"); } catch { /* defaults */ }
-  maxMinutes = meta.max_minutes; maxDays = meta.max_days || maxDays;
+  maxMinutes = meta.max_minutes; maxDays = meta.max_days || maxDays; maxMonths = meta.max_months || maxMonths;
   if (!meta.universes[S.universe]) S.universe = Object.keys(meta.universes)[0];
 
   const uni = document.getElementById("mv-universe");
@@ -72,7 +72,7 @@ export async function initMovers() {
         if (!(p >= 0)) { setStatus("Percent must be 0 or more.", true); return; }
         S.pct = p; save(); refresh(); return;
       }
-      if (!(p >= 0) || !(m >= (S.unit === "hours" ? 0.25 : 1) && m <= max && (S.unit !== "days" || Number.isInteger(m)))) {
+      if (!(p >= 0) || !(m >= (S.unit === "hours" ? 0.25 : 1) && m <= max && (!["days", "months"].includes(S.unit) || Number.isInteger(m)))) {
         setStatus(`${UNIT_NAME[S.unit]} must be ${S.unit === "hours" ? 0.25 : 1}–${max}; percent 0 or more.`, true); return;
       }
       S.pct = p; S[FIELD[S.unit]] = m; save(); refresh();
@@ -143,7 +143,7 @@ async function refresh() {
   busy = true;
   try {
     const minutes = S.unit === "hours" ? Math.round(S.hours * 60) : S.minutes;
-    const q = query({ universe: S.universe, minutes, pct: S.pct, direction: S.direction, ...(S.unit === "days" ? { days: S.days } : S.unit === "open" ? { since_open: true } : {}) });
+    const q = query({ universe: S.universe, minutes, pct: S.pct, direction: S.direction, ...(S.unit === "months" ? { months: S.months } : S.unit === "days" ? { days: S.days } : S.unit === "open" ? { since_open: true } : {}) });
     const d = await api(`/api/scanner?${q}`);
     if (!again) render(d);
   } catch (e) {
@@ -170,8 +170,8 @@ function paintCells(c, v) {
 function render(d) {
   lastData = d;
   const word = { up: `up ${d.pct}% or more`, down: `down ${d.pct}% or more`, both: `${d.pct}% or more either way` }[d.direction];
-  const days = d.days != null, open = !!d.since_open;
-  const span = open ? "since the open" : days ? (d.days === 1 ? "since the previous close" : `since the close ${d.days} sessions ago`) : `in the last ${hm(d.minutes)}`;
+  const days = d.days != null || d.months != null, open = !!d.since_open, months = d.months && `${d.months} month${d.months > 1 ? "s" : ""} ago`;
+  const span = open ? "since the open" : months ? `since the close ${months}` : days ? (d.days === 1 ? "since the previous close" : `since the close ${d.days} sessions ago`) : `in the last ${hm(d.minutes)}`;
   const parts = [`${d.matches ?? 0} of ${d.priced} priced (${d.universe_size} in list) moved ${word} ${span}`];
   if (d.as_of) parts.push(`${d.live ? "live" : "prices from REST, updated"} ${new Date(d.as_of * 1000).toLocaleTimeString("en-IN", { timeZone: "Asia/Kolkata", hour12: false })}`);
   let warn = false;
@@ -184,7 +184,7 @@ function render(d) {
 
   const tbl = document.getElementById("mv-table");
   const rows = sortRows(d.rows);
-  const refHead = open ? "Open" : days ? (d.days === 1 ? "Prev close" : `Close ${d.days} sessions ago`) : `${hm(d.minutes)} ago`;
+  const refHead = open ? "Open" : months ? `Close ${months}` : days ? (d.days === 1 ? "Prev close" : `Close ${d.days} sessions ago`) : `${hm(d.minutes)} ago`;
   const opt = [["ref", refHead], ["change", "Change"], ["change_pct", "Change %"], ["day_change", "Day chg"], ["day_change_pct", "Day %"]].filter(([k]) => shown[k]);
   // same rows in the same order, or the pointer on a B / S / + button (it mustn't move away): only the numbers change
   const sig = `${refHead}|${opt.map(([k]) => k)}|`, next = sig + rows.map((r) => r.instrument.token);

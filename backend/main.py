@@ -11,7 +11,7 @@ import time
 import uuid
 from contextlib import asynccontextmanager
 from datetime import date, datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 
 from fastapi import FastAPI, HTTPException, Request, WebSocket, WebSocketDisconnect
 from fastapi.responses import RedirectResponse
@@ -31,7 +31,8 @@ from .pairs import Pairs
 from .paper import PaperBroker
 from .providers import Provider, ProviderError, make_provider
 from .algos import AlgoEngine, AlgoError, clean_atm, live_expiries
-from .scanner import MAX_DAYS, MAX_MINUTES, UNIVERSES, Scanner
+from .scanner import MAX_DAYS, MAX_MINUTES, MAX_MONTHS, UNIVERSES, Scanner
+from .settle import Settlements
 from .expr.evaluator import Evaluator
 from .expr.functions import reference as function_reference
 
@@ -84,6 +85,7 @@ desks = {"main": Desk("main", broker, config.DATA_DIR / "algos.json")}
 if broker is not paper and config.PAPER_PORT and config.PAPER_PORT != config.PORT:
     desks["paper"] = Desk("paper", paper, config.DATA_DIR / "algos_paper.json")
 scanner = Scanner(lambda: data, config.SCAN_INTERVAL, config.SCAN_MAX_MINUTES)
+settlements = Settlements(lambda: data)
 
 
 def _desk(request) -> Desk:
@@ -273,12 +275,15 @@ def quotes(tokens: str):
 CANDLE_LOOKBACK = {"1m": 4, "5m": 20, "15m": 50, "1h": 150, "1D": 900, "1W": 1990}  # days; Kite gives at most 2000 of daily
 
 
-def _weekly(rows: list[dict]) -> list[dict]:
-    """Daily candles joined into Monday-to-Sunday weeks (IST), each stamped on its Monday."""
+MONTHLY_CALLS = 2  # of 2000 days each: eleven years of months
+
+
+def _joined(rows: list[dict], back: Callable[[datetime], int]) -> list[dict]:
+    """Daily candles joined into longer ones; back: how many days before a day its candle began."""
     out: list[dict] = []
     for r in rows:
-        monday = r["time"] - datetime.fromtimestamp(r["time"], IST).weekday() * 86400
-        if out and out[-1]["time"] // 86400 == monday // 86400:
+        first = r["time"] - back(datetime.fromtimestamp(r["time"], IST)) * 86400
+        if out and out[-1]["time"] // 86400 == first // 86400:
             w = out[-1]
             w["high"], w["low"] = max(w["high"], r["high"]), min(w["low"], r["low"])
             w["close"] = r["close"]
@@ -286,20 +291,46 @@ def _weekly(rows: list[dict]) -> list[dict]:
             if "oi" in r:
                 w["oi"] = r["oi"]
         else:
-            out.append({**r, "time": monday})
+            out.append({**r, "time": first})
     return out
+
+
+def _weekly(rows: list[dict]) -> list[dict]:
+    """Monday-to-Sunday weeks (IST), each stamped on its Monday."""
+    return _joined(rows, lambda d: d.weekday())
+
+
+def _monthly(rows: list[dict]) -> list[dict]:
+    """Calendar months (IST), each stamped on its 1st."""
+    return _joined(rows, lambda d: d.day - 1)
+
+
+def _daily_long(inst, end: datetime) -> list[dict]:
+    """As many daily candles as MONTHLY_CALLS bring, from the 1st of a month; older ones only if they go back that far."""
+    rows: list[dict] = []
+    for _ in range(MONTHLY_CALLS):
+        start = (end - timedelta(days=CANDLE_LOOKBACK["1W"])).astimezone(IST).replace(hour=0, minute=0, second=0, microsecond=0)
+        start = (start + timedelta(days=31)).replace(day=1)  # a whole first month
+        got = data.candles(inst, "1D", start, end)
+        rows = got + rows
+        if not got or got[0]["time"] > start.timestamp() + 15 * 86400:
+            break
+        end = start - timedelta(seconds=1)
+    return rows
 
 
 @app.get("/api/candles")
 def candles(token: int, interval: str = "5m"):
     _require_ready()
-    if interval not in CANDLE_LOOKBACK:
-        raise HTTPException(400, f"interval must be one of {list(CANDLE_LOOKBACK)}")
+    if interval not in (*CANDLE_LOOKBACK, "1mo"):
+        raise HTTPException(400, f"interval must be one of {[*CANDLE_LOOKBACK, '1mo']}")
     inst = _inst(token)
     end = datetime.now().astimezone()
     try:
-        start = end - timedelta(days=CANDLE_LOOKBACK[interval])
-        if interval == "1W":
+        start = end - timedelta(days=CANDLE_LOOKBACK.get(interval, 0))
+        if interval == "1mo":
+            rows = _monthly(_daily_long(inst, end))
+        elif interval == "1W":
             start -= timedelta(days=start.weekday())  # a whole first week
             rows = _weekly(data.candles(inst, "1D", start.replace(hour=0, minute=0, second=0, microsecond=0), end))
         else:
@@ -1033,13 +1064,25 @@ def _strategy_body(body: StrategyIn) -> dict:
 
 
 def _strategy_out(s: dict) -> dict:
-    """Each leg with the contract it is today: token / symbol, None once expired or unlisted."""
+    """Each leg with the contract it is today: token / symbol, None once expired or unlisted. One whose expiry is over
+    also has "over", and "settle": what the underlying was settled at and the contract was worth, if known."""
     store = data.instruments if data.ready else None
+    today = datetime.now(IST).date()
     legs = []
     for leg in s["legs"]:
         inst = None
+        exp = date.fromisoformat(leg["expiry"])
+        if exp < today:
+            x = settlements.leg(s["underlying"], leg, exp)
+            if not leg.get("multiplier"):  # saved before these were
+                f = next(iter(store.futures(s["underlying"])), None) if store else None
+                leg = {**leg, "multiplier": f.multiplier if f else 1}
+            if x and not leg.get("lot_size") and x["lot_size"]:
+                leg = {**leg, "lot_size": x["lot_size"]}
+            legs.append({**leg, "token": None, "symbol": None, "over": True,
+                         "settle": {"und": x["und"], "price": x["price"]} if x and leg.get("lot_size") else None})
+            continue
         if store:
-            exp = date.fromisoformat(leg["expiry"])
             if leg["kind"] == "FUT":
                 inst = next((f for f in store.futures(s["underlying"]) if f.expiry == exp), None)
             else:
@@ -1055,9 +1098,10 @@ def get_strategies():
 
 @app.get("/api/strategies/pnl")
 def strategies_pnl():
-    """Each saved strategy's P&L now, at market prices: open legs at LTP, closed legs at their exit price.
+    """Each saved strategy's P&L now, at market prices: open legs at LTP, closed legs at their exit price, expired ones
+    at what they were settled at (booked too).
     pnl: from each leg's Entry price (as if traded there). moved: from each leg's LTP when first saved (legs saved
-    without one don't count; unmarked says how many). missing counts open legs with no price (expired, unlisted, no quote).
+    without one don't count; unmarked says how many). missing counts legs with no price (no quote or settlement price, unlisted).
     {id: {pnl, booked, moved, unmarked, open, missing}}"""
     _require_ready()
     saved = [_strategy_out(s) for s in strategies.all_strategies()]
@@ -1073,11 +1117,13 @@ def strategies_pnl():
             lot = inst.lot_size if inst else l.get("lot_size", 0)
             units = l["lots"] * lot * (1 if l["side"] == "BUY" else -1)
             m = inst.multiplier if inst else l.get("multiplier", 1)
-            mark = l.get("mark")
-            if l.get("exit") is not None:
-                booked += (l["exit"] - l["entry"]) * units * m
+            mark, exit_ = l.get("mark"), l.get("exit")
+            if exit_ is None and l.get("settle") and units:
+                exit_ = l["settle"]["price"]
+            if exit_ is not None:
+                booked += (exit_ - l["entry"]) * units * m
                 if mark is not None:
-                    moved += (l["exit"] - mark) * units * m
+                    moved += (exit_ - mark) * units * m
                 continue
             ltp = hub.ltp(l["token"]) if inst else None
             if not ltp:
@@ -1208,18 +1254,18 @@ def get_holdings(request: Request):
 
 @app.get("/api/scanner")
 def scan(universe: str = "fno", minutes: float = 5, pct: float = 2, direction: str = "up", days: int = 0,
-         since_open: bool = False):
-    """Moved pct% in the last `minutes`, since today's open, or (days > 0) since the close `days` sessions ago."""
+         since_open: bool = False, months: int = 0):
+    """Moved pct% in the last `minutes`, since today's open, or (days / months > 0) since the close that long ago."""
     _require_ready()
     try:
-        return scanner.scan(universe, minutes, pct, direction, days, since_open)
+        return scanner.scan(universe, minutes, pct, direction, days, since_open, months=months)
     except ValueError as e:
         raise HTTPException(400, str(e))
 
 
 @app.get("/api/scanner/universes")
 def scan_universes():
-    return {"universes": UNIVERSES, "max_minutes": MAX_MINUTES, "max_days": MAX_DAYS, "interval": config.SCAN_INTERVAL}
+    return {"universes": UNIVERSES, "max_minutes": MAX_MINUTES, "max_days": MAX_DAYS, "max_months": MAX_MONTHS, "interval": config.SCAN_INTERVAL}
 
 
 @app.post("/api/paper/reset")

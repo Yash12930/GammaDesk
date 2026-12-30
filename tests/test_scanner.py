@@ -114,7 +114,7 @@ def test_asked_for_what_there_is_not(s, a):
 def test_the_page_gets_a_400(w, client):
     for q in ("universe=x", "direction=x", "pct=nan", "minutes=nan", "pct=inf"):
         assert client.get(f"/api/scanner?{q}").status_code == 400, q
-    assert client.get("/api/scanner/universes").json()["max_days"] == 30
+    assert client.get("/api/scanner/universes").json()["max_days"] == 120
 
 
 def test_an_old_price_is_not_shown(s, clock):
@@ -317,7 +317,34 @@ def test_sessions_back(s):
     r = until(s, "fno", 5, 1, days=2)
     assert hits(r) == {"AAA": 25.0} and r["rows"][0]["ref_date"] == "2026-12-24" and r["too_new"] == 1
     assert hits(s.scan("fno", 5, 1, days=4)) == {"AAA": 57.14} and s.scan("fno", 5, 1, days=5)["too_new"] == 2
-    assert s.scan("fno", 5, 1, days=500)["days"] == 30
+    assert s.scan("fno", 5, 1, days=500)["days"] == 120
+
+
+@pytest.mark.parametrize("day,n,want", [("2026-12-28", 6, "2026-06-28"), ("2026-12-31", 1, "2026-11-30"), ("2026-03-31", 1, "2026-02-28"), ("2027-01-15", 2, "2026-11-15"), ("2027-01-31", 1, "2026-12-31")])
+def test_the_day_months_before(day, n, want):
+    assert sc.months_before(D(day), n) == D(want)
+
+
+def test_months_back(s):
+    """The last close on or before that day: 28 November 2026 is a Saturday."""
+    s.f.px[1] = s.f.px[2] = (120, 101, 100)
+    s.f.hist = {(1, "1D"): daily((D("2026-06-26"), 60), (D("2026-11-27"), 80), (D("2026-11-30"), 90), (FRI, 100), (NOW.date(), 120)), (2, "1D"): daily((D("2026-12-01"), 50), (FRI, 100))}
+    s.sample()
+    r = until(s, "fno", 5, 1, months=1)
+    assert hits(r) == {"AAA": 50.0} and r["rows"][0]["ref_date"] == "2026-11-27" and r["too_new"] == 1 and r["months"] == 1 and "days" not in r
+    r = s.scan("fno", 5, 1, months=99)
+    assert r["months"] == 6 and hits(r) == {"AAA": 100.0} and r["rows"][0]["ref_date"] == "2026-06-26"
+    assert len(s.f.asked) == 2  # one history call each, however far back
+
+
+def test_closes_saved_before_they_went_back_six_months(s):
+    s.f.px[1] = s.f.px[2] = (110, 101, 100)
+    s.f.hist = {(k, "1D"): daily((D("2026-06-26"), 50), (THU, 80), (FRI, 100)) for k in (1, 2)}
+    s.sample()
+    s.daily.closes = {k: {"at": time.time(), "bars": [["2026-12-24", 80], ["2026-12-25", 100]]} for k in (1, 2)}
+    assert hits(s.scan("fno", 5, 1, days=2)) == {"AAA": 37.5, "BBB": 37.5} and not s.f.asked
+    assert s.scan("fno", 5, 1, months=6)["loading"] == 2  # not "listed too recently"
+    assert hits(until(s, "fno", 5, 1, months=6)) == {"AAA": 120.0, "BBB": 120.0}
 
 
 def test_on_a_weekend_the_last_session_is_the_one_moving(s, clock):
@@ -380,7 +407,7 @@ def test_daily_closes_are_kept_on_disk(s, clock, tmp_path):
     assert new.get([1]) == {1: [["2026-12-24", 90], ["2026-12-25", 100]]}
     clock.to(NOW + dt.timedelta(days=1))  # a session has closed since
     assert new.get([1]) == {} and real_wait(lambda: new.get([1]))
-    clock.go(8 * 86400)
+    clock.go(31 * 86400)
     new._save()
     assert json.loads(new.path.read_text()) == {}
     d.path.write_text("[{")
@@ -437,6 +464,38 @@ def test_a_holiday(s):
     r = s.scan("fno", 5, 1, days=1)
     assert hits(r) == {"AAA": 11.11, "BBB": 11.11} and r["rows"][0]["ref_date"] == "2026-12-24"
     assert hits(s.scan("fno", 5, 1, days=2))["AAA"] == 25.0
+
+
+def test_months_from_nse_s_files(s):
+    s.files = Files({"AAA": [80, 90, 100], "BBB": [80, 90, 100]})
+    s.files.t = s.files.t._replace(sessions=["2026-11-27", "2026-11-30", "2026-12-25"])
+    s.f.px[1] = s.f.px[2] = (120, 101, 100)
+    s.sample()
+    r = s.scan("fno", 5, 1, months=1)
+    assert hits(r) == {"AAA": 50.0, "BBB": 50.0} and r["rows"][0]["ref_date"] == "2026-11-27" and not r["loading"]
+    # the older files are on their way: waited for, not asked of the broker
+    s.files.t = s.files.t._replace(older=True)
+    assert s.scan("fno", 5, 1, months=2)["loading"] == 2 and not s.daily.pending() and not s.f.asked
+    s.files.t = s.files.t._replace(older=False)
+    s.scan("fno", 5, 1, months=2)
+    assert real_wait(lambda: {t for t, _ in s.f.asked} == {1, 2})
+
+
+def test_the_candles_of_a_stock_with_a_gap_are_kept(s, clock):
+    """BBB opened far lower on the 24th. Its candles, fetched days ago, do for as long as the files show nothing since."""
+    s.files = Files({"AAA": [80, 90, 100], "BBB": [80, 50, 100], "CCC": [80, 50, 100]}, {"AAA": 0, "BBB": 1, "CCC": 1})
+    s.f.px[1] = s.f.px[2] = (120, 101, 100)
+    s.sample()
+    at = lambda d: dt.datetime(d.year, d.month, d.day, 20, tzinfo=IST).timestamp()
+    s.daily.closes = {2: {"at": at(FRI), "span": 230, "bars": [["2026-12-23", 40], ["2026-12-24", 50], ["2026-12-25", 100]]}}
+    r = s.scan("fno", 5, 1, days=3)
+    assert hits(r) == {"AAA": 50.0, "BBB": 200.0} and not s.f.asked and not r["loading"]
+    s.daily.closes[2]["bars"].pop(0)  # listed since
+    r = s.scan("fno", 5, 1, days=3)
+    assert "BBB" not in hits(r) and r["too_new"] == 1 and not s.f.asked
+    s.daily.closes[2]["at"] = at(THU)  # on the day of the gap itself: not sure to be adjusted for it
+    s.scan("fno", 5, 1, days=3)
+    assert real_wait(lambda: s.f.asked == [(2, "1D")])
 
 
 def test_files_still_loading(s):

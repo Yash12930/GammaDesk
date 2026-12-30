@@ -143,7 +143,7 @@ function load() {
   const key = `${current.token}:${interval}`, token = current.token, iv = interval;
   const seq = ++loadSeq;
   const c = cache.get(key);
-  // still inside the candle that was the latest when it loaded (a day for 1D, a week for 1W)
+  // still inside the candle that was the latest when it loaded (a day for 1D, a week for 1W, a month for 1mo)
   const nowShifted = Math.floor(Date.now() / 1000) + IST;
   const hit = c && bucketFor(nowShifted) === bucketFor(Math.floor(c.at / 1000) + IST) ? c.rows : null;
   if (hit) draw(hit, true);
@@ -205,6 +205,12 @@ export function mondayOf(tsShifted) {
   return day - ((day + 3) % 7);
 }
 
+// the day number of the month's 1st
+function firstOf(tsShifted) {
+  const day = Math.floor(tsShifted / 86400);
+  return day - new Date(day * 86400000).getUTCDate() + 1;
+}
+
 export const dayOf = (t) => Math.floor(t / 86400);
 // an instrument's trading hours, IST seconds of the day; whether it trades at t (shifted to IST)
 export const hours = (x) => (x.exchange === "MCX" ? [9 * 3600, 23 * 3600 + 55 * 60] : [9 * 3600 + 15 * 60, 15 * 3600 + 30 * 60]);
@@ -226,6 +232,7 @@ function bucketFor(tsShifted) {
   const dayStart = Math.floor(tsShifted / 86400) * 86400;
   if (interval === "1D") return dayStart + SESSION_OPEN;
   if (interval === "1W") return mondayOf(tsShifted) * 86400 + SESSION_OPEN;
+  if (interval === "1mo") return firstOf(tsShifted) * 86400 + SESSION_OPEN;
   const tod = tsShifted - dayStart;
   return dayStart + SESSION_OPEN + Math.floor((tod - SESSION_OPEN) / step) * step;
 }
@@ -242,7 +249,7 @@ function onTicks(batch) {
   if (interval === "1D") {
     // daily bars from the API sit at the session open; keep their stamp for today's bar
     if (Math.floor(lastBar.time / 86400) === Math.floor(now / 86400)) time = lastBar.time;
-  } else if (interval === "1W" && mondayOf(lastBar.time) === mondayOf(now)) time = lastBar.time;
+  } else if ((interval === "1W" && mondayOf(lastBar.time) === mondayOf(now)) || (interval === "1mo" && firstOf(lastBar.time) === firstOf(now))) time = lastBar.time;
   if (time < lastBar.time) return;
   const dv = lastCumVol != null && t.volume != null ? Math.max(t.volume - lastCumVol, 0) : 0;
   if (t.volume != null) lastCumVol = t.volume;

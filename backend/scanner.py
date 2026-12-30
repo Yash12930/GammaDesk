@@ -1,5 +1,5 @@
 """Movers scanner: finds instruments that moved X% within the last N minutes (up to a day), since today's open, or
-since the close N sessions ago.
+since the close N sessions or months ago.
 
 The price now comes from a live stream of every scanned instrument (Provider.stream_prices), with a REST sample of
 them all every SCAN_INTERVAL seconds behind it: whichever is newer. An instrument with neither is left out, never
@@ -9,12 +9,14 @@ The price then is used only if it is from the time asked:
 - minutes: the server's own samples, one every SCAN_INTERVAL seconds for SCAN_MAX_MINUTES and one a minute for a day
   (saved to disk, so a restart keeps them). Where they have a gap (server off, asleep), the close of the provider's
   1-minute candle ending at that time, fetched in the background.
-- days: NSE's daily price files (dayfiles.py) where they can be trusted, else the provider's daily candles, fetched
+- days, months: NSE's daily price files (dayfiles.py) where they can be trusted, else the provider's daily candles, fetched
   in the background (paced with the other history fetchers: Kite allows about 3 calls a second) and saved to disk.
-  They are refetched once a session has closed since, or when they disagree with the live previous close.
+  They are refetched once a session has closed since, or when they disagree with the live previous close; an NSE
+  stock's stay good for as long as NSE's files show nothing that would have changed them (DailyCloses.kept).
 """
 from __future__ import annotations
 
+import calendar
 import json
 import logging
 import math
@@ -22,12 +24,13 @@ import struct
 import threading
 import time
 from array import array
+from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
 from . import watchlists
 from .config import DATA_DIR
-from .dayfiles import GAP, DayFiles
+from .dayfiles import GAP, HISTORY_DAYS, DayFiles
 from .files import write_json
 from .greeks import IST
 
@@ -42,14 +45,17 @@ UNIVERSES = {
 NAN = float("nan")
 ALWAYS = ("fno", "mcx", "watchlists")   # sampled from server start
 ON_DEMAND_TTL = 30 * 60                   # "nse" (~2,500 stocks on Kite) is sampled only while someone uses it
-MAX_DAYS = 30                             # sessions back a days scan can look
+MAX_DAYS = 120                            # sessions back a days scan can look
+MAX_MONTHS = 6                            # calendar months back a months scan can look
 MAX_MINUTES = 24 * 60                     # how far back a minutes scan can look (beyond the samples: 1-minute candles)
 ASKED_TTL = 20                            # 1-minute history nobody has asked for this many seconds isn't fetched
 SLOTS = MAX_MINUTES + 60                  # one-a-minute samples kept
 SLOT_AGE = 90                             # a one-a-minute sample stands for a time at most this many seconds after it
 FETCH_WEIGHT = 2                          # Movers' history calls take two turns of the shared pace: half Analytics' rate
 DAILY_FILE = DATA_DIR / "daily_closes.json"
-DAILY_KEEP = 7 * 86400                    # daily closes not refetched this long (no longer scanned, expired) are dropped
+OLD_SPAN = 62                             # calendar days in the closes saved before they said how many
+DAILY_KEEP = 30 * 86400                   # daily closes not refetched this long (no longer scanned, expired) are dropped
+DAILY_SPAN = HISTORY_DAYS + 30            # calendar days fetched: still reaching back far enough when that old
 
 
 def last_close(exchange: str, now: datetime) -> float:
@@ -60,6 +66,12 @@ def last_close(exchange: str, now: datetime) -> float:
         d -= timedelta(days=1)
     h, m = (23, 45) if exchange == "MCX" else (15, 45)
     return datetime(d.year, d.month, d.day, h, m, tzinfo=IST).timestamp()
+
+
+def months_before(d: date, n: int) -> date:
+    """The same day of the month n months earlier, or that month's last day."""
+    y, m = divmod(d.year * 12 + d.month - 1 - n, 12)
+    return date(y, m + 1, min(d.day, calendar.monthrange(y, m + 1)[1]))
 
 
 class DailyCloses:
@@ -83,9 +95,9 @@ class DailyCloses:
             log.exception("could not read %s", self.path)
         threading.Thread(target=self._run, daemon=True, name="daily-closes").start()
 
-    def get(self, tokens: list[int], after: Optional[dict[int, float]] = None) -> dict[int, list]:
+    def get(self, tokens: list[int], after: Optional[dict[int, float]] = None, span: int = 0) -> dict[int, list]:
         """Usable bars of each token that has them; the rest are queued for a fetch.
-        after: tokens whose bars must also have been fetched after a time."""
+        after: tokens whose bars must also have been fetched after a time. span: calendar days they must reach back."""
         after = after or {}
         now, store = datetime.now(IST), self._get_data().instruments
         out, missing = {}, []
@@ -93,7 +105,7 @@ class DailyCloses:
             for t in tokens:
                 c = self.closes.get(t)
                 inst = store.get(t)
-                if c and inst and c.get("at", 0) >= max(last_close(inst.exchange, now), after.get(t, 0)):
+                if c and inst and c.get("span", OLD_SPAN) >= span and c.get("at", 0) >= max(last_close(inst.exchange, now), after.get(t, 0)):
                     out[t] = c["bars"]
                 elif t not in self._want:
                     missing.append(t)
@@ -101,6 +113,11 @@ class DailyCloses:
                 self._want.update(dict.fromkeys(missing))
                 self._cv.notify()
         return out
+
+    def kept(self, token: int, span: int) -> Optional[dict]:
+        """What was fetched for a token, however long ago, if it reaches `span` days back from today."""
+        c = self.closes.get(token)
+        return c if c and c.get("at", 0) - c.get("span", OLD_SPAN) * 86400 <= time.time() - span * 86400 else None
 
     def _save(self) -> None:
         with self._saving:
@@ -134,7 +151,7 @@ class DailyCloses:
             data.hist_wait(FETCH_WEIGHT)
             end = datetime.now(IST)
             try:
-                rows = data.candles(inst, "1D", end - timedelta(days=MAX_DAYS * 7 // 5 + 20), end)
+                rows = data.candles(inst, "1D", end - timedelta(days=DAILY_SPAN), end)
             except Exception as e:  # not logged in, rate limited, ...: try again on the next scan
                 self.error = f"daily history unavailable from {data.name}: {e}"
                 log.warning("daily closes for %s failed: %s", inst.symbol, e)
@@ -145,7 +162,7 @@ class DailyCloses:
             self.error = None
             bars = [[datetime.fromtimestamp(r["time"], IST).date().isoformat(), r["close"]] for r in rows if r.get("close")]
             with self._cv:
-                self.closes[tok] = {"at": end.timestamp(), "bars": bars}
+                self.closes[tok] = {"at": end.timestamp(), "span": DAILY_SPAN, "bars": bars}
                 self._unsaved += 1
                 save = self._unsaved >= 100
             if save:
@@ -492,9 +509,17 @@ class Scanner:
         out.update({t: p for t, p in got.items() if p})
         return out, len(missing) - len(got)
 
-    def _day_refs(self, insts: list, days: int, quotes: dict) -> tuple[dict, int, int]:
-        """({token: (close `days` sessions back, its date)}, still loading, listed too recently)."""
+    @staticmethod
+    def _still(f, symbol: str, at: float) -> bool:
+        """Closes fetched then compare fairly with today's: nothing like a split since the last session before."""
+        return f.clean_from.get(symbol, len(f.sessions)) < bisect_left(f.sessions, datetime.fromtimestamp(at, IST).date().isoformat())
+
+    def _day_refs(self, insts: list, days: int, quotes: dict, since: Optional[date] = None) -> tuple[dict, int, int]:
+        """({token: (close `days` sessions back, its date)}, still loading, listed too recently).
+        since: the last close on or before this day instead."""
         now = datetime.now(IST)
+        cut = since.isoformat() if since else ""
+        span = (now.date() - since).days + 10 if since else days * 7 // 5 + 20
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         nse = begun("NSE", now)
         same = lambda a, b: bool(a and b) and abs(a / b - 1) < 0.001
@@ -509,27 +534,37 @@ class Scanner:
                     new += same(q[3], c[-1])
                     old += not same(q[3], c[-1]) and same(q[3], c[-2])
             nse = old <= new
-        rest, after = [], {}
+        rest, after, coming, short = [], {}, 0, 0
         for i in insts:
             q = quotes.get(i.token)
             in_today = nse if i.exchange != "MCX" else begun("MCX", now)
-            if days == 1 and in_today and q and q[3]:
+            if days == 1 and not since and in_today and q and q[3]:
                 out[i.token] = (q[3], None)    # the exchange's own previous close, live
                 continue
             c = f.closes.get(i.symbol) if f and i.exchange == "NSE" and i.kind == "EQ" else None
             if c and q:
                 last = len(c) - (1 if in_today else 2)   # the session before the one the price is from
-                ref = last - days + 1
+                ref = bisect_right(f.sessions, cut, 0, last + 1) - 1 if since else last - days + 1
                 fits = same(q[3], c[last]) or (not in_today and same(q[3], c[-1]))
                 if fits and in_today and q[2] and q[2] < c[last] * GAP:
                     fits = False               # maybe a bonus or split today
                 if fits and ref >= f.clean_from.get(i.symbol, len(c)) and c[ref]:
                     out[i.token] = (c[ref], f.sessions[ref])
                     continue
+                if fits and ref < 0 and f.older:   # its file is on its way
+                    coming += 1
+                    continue
+                k = self.daily.kept(i.token, span) if fits and ref >= 0 else None
+                if k and self._still(f, i.symbol, k["at"]):
+                    b = next((b for b in reversed(k["bars"]) if b[0] <= f.sessions[ref]), None)
+                    short += b is None
+                    if b and b[1] > 0:
+                        out[i.token] = (b[1], b[0])
+                    continue
             rest.append((i, in_today))
         if rest and self.files.loading:
-            return out, len(rest), 0           # seconds away: don't queue thousands of history calls
-        bars = self.daily.get([i.token for i, _ in rest])
+            return out, len(rest) + coming, short  # seconds away: don't queue thousands of history calls
+        bars = self.daily.get([i.token for i, _ in rest], span=span)
         prior = {}
         for i, in_today in rest:
             b = bars.get(i.token)
@@ -541,21 +576,22 @@ class Scanner:
             if in_today and p and q and (not same(q[3], p[-1][1]) or (q[2] and q[2] < p[-1][1] * GAP)) and now.timestamp() > midnight + 8 * 3600:
                 after[i.token] = midnight + 8 * 3600
         if after:
-            ok = self.daily.get(list(after), after)
+            ok = self.daily.get(list(after), after, span)
             for t in after:
                 if t not in ok:
                     del prior[t]
-        short = 0
         for t, p in prior.items():
-            if len(p) < days:
+            k = sum(b[0] <= cut for b in p) - 1 if since else len(p) - days
+            if k < 0:
                 short += 1
-            elif p[-days][1] > 0:
-                out[t] = (p[-days][1], p[-days][0])
-        return out, len(rest) - len(prior), short
+            elif p[k][1] > 0:
+                out[t] = (p[k][1], p[k][0])
+        return out, len(rest) - len(prior) + coming, short
 
     def scan(self, universe: str, minutes: float, pct: float, direction: str = "up", days: int = 0,
-             since_open: bool = False, limit: int = 200) -> dict:
-        """Moved pct% in the last `minutes`, since today's open, or (days > 0) since the close `days` sessions ago."""
+             since_open: bool = False, limit: int = 200, months: int = 0) -> dict:
+        """Moved pct% in the last `minutes`, since today's open, since the close `days` sessions ago (days > 0), or
+        since the last close on or before the day `months` months ago (months > 0)."""
         if not (math.isfinite(pct) and math.isfinite(minutes)):
             raise ValueError("minutes and % must be numbers")
         pct = max(float(pct), 0.0)
@@ -583,9 +619,10 @@ class Scanner:
                              + (f": {self.last_error}" if self.last_error else "")) if insts else None
         elif since_open:
             then = {t: (q[2], None) for t, q in quotes.items() if q[2]}
-        elif days > 0:
-            days = min(max(int(days), 1), MAX_DAYS)
-            then, meta["loading"], meta["too_new"] = self._day_refs(known, days, quotes)
+        elif days > 0 or months > 0:
+            days, months = min(int(days), MAX_DAYS), min(int(months), MAX_MONTHS)
+            since = months_before(datetime.now(IST).date(), months) if months > 0 else None
+            then, meta["loading"], meta["too_new"] = self._day_refs(known, days, quotes, since)
             if meta["loading"]:
                 meta["error"] = self.daily.error
         else:
@@ -596,6 +633,8 @@ class Scanner:
                 meta["error"] = self.minutes.error
         if since_open:
             meta["since_open"] = True
+        elif months > 0:
+            meta["months"] = months
         elif days > 0:
             meta["days"] = days
         else:

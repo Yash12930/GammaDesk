@@ -14,6 +14,8 @@ const st = {
   chains: new Map(),  // expiry -> chain payload
   expiry: null,
   // {id, on, side, kind: CE|PE|FUT, expiry, strike, lots, entry, token, symbol, iv, ivOver (what-if IV), exit (closed at)}
+  // over: its expiry has passed; it has no contract, and its exit is what it was settled at (settled: the underlying's
+  // settlement price) or typed; null: not known
   legs: [],
   days: 0, ivShift: 0, range: 6,
   view: "payoff", legGreeks: false,  // payoff | table | premium; per-leg Greek columns
@@ -117,11 +119,11 @@ function closeOf() {
 // The market's clock (ms) from the server: now while the session is open, else when it last closed, so a shut market
 // stands still (frozen premiums don't decay in the model)
 function asof() { const c = currentChain(); return (c && c.asof) || Date.now(); }
-const isOpen = (l) => l.exit == null;  // a closed leg (exit price set) is booked P&L, not part of the payoff
+const isOpen = (l) => l.exit == null && !l.over;  // a closed leg (exit price set) is booked P&L, not part of the payoff
 const ivOf = (l) => l.ivOver || l.liveIv || l.iv || 0.15;
 const qtyOf = (l) => l.lots * (l.lot || lotSize());  // expiries can have different lot sizes
-const unitsOf = (l) => qtyOf(l) * mult() * (l.side === "BUY" ? 1 : -1);
-const bookedOf = (l) => (l.exit - l.entry) * unitsOf(l);
+const unitsOf = (l) => qtyOf(l) * (l.over ? l.mult : mult()) * (l.side === "BUY" ? 1 : -1);
+const bookedOf = (l) => (l.exit == null ? 0 : (l.exit - l.entry) * unitsOf(l));
 const openLegs = () => st.legs.filter((l) => l.on && isOpen(l));
 
 // refresh live prices / IVs of legs from the latest chain snapshots
@@ -162,15 +164,16 @@ function pnlAt(legs, S, atMs, ivShift, r) {
 
 // all: the ticked legs of one strategy (closed ones count as booked P&L). days / ivShift / range: the sliders.
 function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = st.ivShift, range = st.range } = {}) {
-  const legs = all.filter(isOpen);
-  const booked = all.filter((l) => !isOpen(l)).reduce((t, l) => t + bookedOf(l), 0);
-  const S0 = spot();
+  const over = ended(all);  // nothing open, settled on one day: its payoff then
+  const legs = over || all.filter(isOpen);
+  const booked = all.filter((l) => !legs.includes(l)).reduce((t, l) => t + bookedOf(l), 0);
+  const S0 = over ? over[0].settled : spot();
   if (!S0 || !legs.length) return null;
   const c = currentChain();
   const r = rateOf();
   const firstExp = legs.map((l) => l.expiry).sort()[0];
   const expMs = BS.expiryTime(firstExp, closeOf());
-  const nowMs = asof();
+  const nowMs = over ? expMs : asof();
   const targetMs = Math.min(nowMs + days * 86400000, expMs);
 
   const lo = S0 * (1 - range / 100), hi = S0 * (1 + range / 100);
@@ -200,10 +203,10 @@ function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = 
     const a = wv[i - 1], b = wv[i];
     if ((a < 0 && b >= 0) || (a >= 0 && b < 0)) bes.push(W[i - 1] + ((W[i] - W[i - 1]) * (0 - a)) / (b - a));
   }
-  const sigma = (c && c.atm_iv ? c.atm_iv : 15) / 100;
+  const sigma = over ? 0 : (c && c.atm_iv ? c.atm_iv : 15) / 100;
   const T = BS.yearsTo(firstExp, nowMs, closeOf());
   let pop = 0;
-  for (let i = 1; i < W.length; i++) {
+  for (let i = 1; i < W.length && !over; i++) {
     const a = wv[i - 1], b = wv[i], end = i === W.length - 1;
     if (a <= 0 && b <= 0 && !(end && slope > 1e-6)) continue;
     const cut = W[i - 1] + ((W[i] - W[i - 1]) * a) / (a - b);  // the breakeven inside, where it changes sign
@@ -223,6 +226,7 @@ function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = 
       continue;
     }
     premium -= qty * l.entry;
+    if (over) continue;
     const Tl = BS.yearsTo(l.expiry, nowMs, closeOf());
     const f = sEffFactor(l.expiry, Tl, r), se = S0 * f;
     const gg = BS.greeks(se, l.strike, Tl, r, ivOf(l), l.kind === "CE");
@@ -232,13 +236,22 @@ function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = 
     for (const k of Object.keys(g)) g[k] += l.g[k];
   }
   // P&L now at market prices (LTP; the model only where there is no quote), plus what closed legs booked
-  const nowPnl = booked + legs.reduce((t, l) => t + unitsOf(l) * ((ltpOf(l) ?? legValue(l, S0, nowMs, 0, r)) - l.entry), 0);
+  const price = (l) => (isOpen(l) ? ltpOf(l) ?? legValue(l, S0, nowMs, 0, r) : l.exit);
+  const nowPnl = booked + legs.reduce((t, l) => t + unitsOf(l) * (price(l) - l.entry), 0);
   // the move since the strategy was saved: from each leg's LTP then (only legs saved with one)
-  const marked = all.filter((l) => l.mark != null);
-  const moved = marked.length ? marked.reduce((t, l) => t + unitsOf(l) * ((isOpen(l) ? ltpOf(l) ?? legValue(l, S0, nowMs, 0, r) : l.exit) - l.mark), 0) : null;
+  const marked = all.filter((l) => l.mark != null && price(l) != null);
+  const moved = marked.length ? marked.reduce((t, l) => t + unitsOf(l) * (price(l) - l.mark), 0) : null;
   // one standard deviation of the move to the first expiry, as a log-return (ATM IV)
   const sd = sigma * Math.sqrt(T);
-  return { S0, xs, yExp, yT, maxP, maxL, bes, pop, premium, g, firstExp, targetMs, nowPnl, booked, moved, sd, legs, r, expMs, ivShift };
+  return { S0, xs, yExp, yT, maxP, maxL, bes, pop, premium, g, firstExp, targetMs, nowPnl, booked, moved, sd, legs, r, expMs, ivShift, over: !!over };
+}
+
+const unpricedLegs = (legs) => legs.filter((l) => l.on && l.over && l.exit == null);
+
+// the settled legs when none is open and one day settled them all, else null
+function ended(all) {
+  const s = all.filter((l) => l.over && l.settled);
+  return s.length && !all.some(isOpen) && !all.some((l) => l.exit == null) && s.every((l) => l.expiry === s[0].expiry) ? s : null;
 }
 
 // ---------- UI ----------
@@ -338,7 +351,7 @@ export async function initStrategy() {
   // keep leg quotes fresh while this tab is open
   setInterval(async () => {
     if (!document.getElementById("view-strategy").classList.contains("active")) return;
-    const exps = [...new Set(st.legs.map((l) => l.expiry).concat(st.expiry ? [st.expiry] : []))];
+    const exps = [...new Set(st.legs.filter((l) => !l.over).map((l) => l.expiry).concat(st.expiry ? [st.expiry] : []))];
     for (const e of exps) {
       try { st.chains.set(e, await fetchChain(st.underlying, e)); } catch { /* keep the stale copy */ }
     }
@@ -394,7 +407,7 @@ async function addAtm(kind) {
 }
 
 function renderAll(rebuildLegs = true) {
-  Feed.subscribe(st.legs.filter((l) => l.kind === "FUT").map((l) => l.token));  // options come with the chain
+  Feed.subscribe(st.legs.filter((l) => l.kind === "FUT" && !l.over).map((l) => l.token));  // options come with the chain
   const S = spot();
   document.getElementById("st-spot").textContent = px(S);
   document.getElementById("st-lot").textContent = mult() > 1 ? `${lotSize()} (×${mult()})` : lotSize();
@@ -442,7 +455,8 @@ function renderLegs() {
     const closed = !isOpen(l);
     const acts = el("div", { class: "act-row" },
       closed ? null : el("button", { class: "act", title: "Place this leg", onclick: () => placeLeg(l) }, "▶"),
-      el("button", { class: "act", title: closed ? "Reopen" : "Close at an exit price", onclick: () => toggleClosed(l) }, closed ? "↺" : "✓"),
+      l.over ? el("button", { class: "act", title: "Set the exit price", onclick: () => setExit(l) }, "✓")
+        : el("button", { class: "act", title: closed ? "Reopen" : "Close at an exit price", onclick: () => toggleClosed(l) }, closed ? "↺" : "✓"),
       el("button", { class: "act", title: "Remove", onclick: () => { st.legs = st.legs.filter((x) => x !== l); renderAll(); } }, "×"));
     return el("tr", { class: `${l.on ? "" : "off"} ${closed ? "closed" : ""}`, dataset: { id: l.id } },
       el("td", { class: "l" }, el("input", { type: "checkbox", checked: l.on, onchange: (e) => { l.on = e.target.checked; renderAll(); } })),
@@ -462,7 +476,7 @@ function renderLegs() {
 
 // a leg's P&L now: closed at its exit price, else at LTP (null without a quote)
 function legPnl(l) {
-  if (!isOpen(l)) return bookedOf(l);
+  if (!isOpen(l)) return l.exit == null ? null : bookedOf(l);
   const p = ltpOf(l);
   return p == null ? null : unitsOf(l) * (p - l.entry);
 }
@@ -472,7 +486,7 @@ function updateLegLtps() {
     const tr = document.querySelector(`#st-legs tr[data-id="${l.id}"]`);
     if (!tr) continue;
     const ltp = ltpOf(l);
-    tr.querySelector(".ltp").textContent = isOpen(l) ? px(ltp ?? l.entry) : `exit ${px(l.exit)}`;
+    tr.querySelector(".ltp").textContent = isOpen(l) ? px(ltp ?? l.entry) : l.exit == null ? "expired" : `${l.settled ? "settled" : "exit"} ${px(l.exit)}`;
     const ivIn = tr.querySelector(".iv-in");
     if (ivIn && !l.ivOver && document.activeElement !== ivIn) ivIn.value = fixed(ivOf(l) * 100);
     const p = legPnl(l), pc = tr.querySelector(".pnl");
@@ -488,11 +502,17 @@ function updateLegLtps() {
 // close a leg at an exit price (booked; it leaves the payoff), or reopen it
 function toggleClosed(l) {
   if (!isOpen(l)) { l.exit = null; renderAll(); return; }
-  const v = prompt(`Exit price for ${l.side} ${l.symbol}`, fixed(ltpOf(l) ?? l.entry, 2));
+  setExit(l);
+}
+
+function setExit(l) {
+  const v = prompt(`Exit price for ${l.side} ${l.symbol}`, fixed(l.exit ?? ltpOf(l) ?? l.entry, 2));
   if (v == null) return;
   const x = Number(v);
   if (v.trim() === "" || !Number.isFinite(x) || x < 0) { toast("Exit price must be a number, 0 or more", "err"); return; }
+  if (l.settled && fixed(l.exit, 2) === fixed(x, 2)) return;  // as it was settled
   l.exit = x;
+  l.settled = null;
   renderAll();
 }
 
@@ -536,12 +556,15 @@ function sumCard(k, v, c = "") {
 function renderSummary(a) {
   const box = document.getElementById("st-summary");
   const gbox = document.getElementById("st-greeks");
+  const n = unpricedLegs(st.legs).length;
+  const unpriced = n ? [el("div", { class: "warn" }, `Without ${n} expired leg(s): no settlement price. ✓ sets it`)] : [];
   if (!a) {
     const done = st.legs.filter((l) => l.on && !isOpen(l));
     const booked = done.reduce((t, l) => t + bookedOf(l), 0);
-    box.replaceChildren(done.length && !openLegs().length
-      ? sumCard("Booked (all legs closed)", signed(booked), booked >= 0 ? "up" : "down")
-      : el("div", { class: "muted" }, "Add legs to see the payoff."));
+    box.replaceChildren(...done.length && !openLegs().length
+      ? [sumCard("Booked (all legs closed)", signed(booked), booked >= 0 ? "up" : "down"),
+        ...unpriced]
+      : [el("div", { class: "muted" }, "Add legs to see the payoff.")]);
     gbox.replaceChildren();
     return;
   }
@@ -551,11 +574,13 @@ function renderSummary(a) {
     sumCard("Max profit", a.maxP === Infinity ? "Unlimited" : money(a.maxP), "up"),
     sumCard("Max loss", a.maxL === -Infinity ? "Unlimited" : money(a.maxL), "down"),
     sumCard("Breakeven(s)", be),
-    sumCard("Prob. of profit", `${(a.pop * 100).toFixed(2)}%`),
-    el("div", { title: "From each leg's Entry price, as if traded there: open legs at LTP, closed legs at exit" }, sumCard("P&L at entry", signed(a.nowPnl), a.nowPnl >= 0 ? "up" : "down")),
+    ...(a.over ? [] : [sumCard("Prob. of profit", `${(a.pop * 100).toFixed(2)}%`)]),
+    el("div", { title: `From each leg's Entry price, as if traded there: ${a.over ? "at settlement" : "open legs at LTP, closed legs at exit"}` }, sumCard(a.over ? "Final P&L" : "P&L at entry", signed(a.nowPnl), a.nowPnl >= 0 ? "up" : "down")),
     ...(a.moved != null ? [el("div", { title: "From each leg's LTP when first saved: open legs at LTP, closed legs at exit" }, sumCard("Since saved", signed(a.moved), a.moved >= 0 ? "up" : "down"))] : []),
     ...(a.booked ? [sumCard("Booked (closed legs)", signed(a.booked), a.booked >= 0 ? "up" : "down")] : []),
+    ...unpriced,
   );
+  if (a.over) { gbox.replaceChildren(sumCard("Expired", expiryLabel(a.firstExp)), sumCard("Settled at", fixed(a.S0))); return; }
   gbox.replaceChildren(
     sumCard("Delta", fixed(a.g.delta)),
     sumCard("Gamma", fixed(a.g.gamma, 3)),
@@ -574,6 +599,7 @@ function draw(hoverX = null) {
   const a = analyse();
   st.curve = a;
   renderSummary(a);
+  document.getElementById("st-legend-t").classList.toggle("hidden", !!a?.over);  // nothing between now and expiry
   document.getElementById("st-legend-t").lastChild.textContent = `Target ${targetLabel()}`;
   const tableBox = document.getElementById("st-ptable");
   tableBox.classList.toggle("hidden", st.view !== "table");
@@ -594,7 +620,7 @@ function draw(hoverX = null) {
   if (!a) {
     ctx.fillStyle = css("--muted");
     ctx.textAlign = "center";
-    ctx.fillText("No legs", W / 2, H / 2);
+    ctx.fillText(st.legs.some((l) => l.on) ? "No open legs" : "No legs", W / 2, H / 2);
     return;
   }
   const ys = a.yExp.concat(a.yT);
@@ -636,17 +662,17 @@ function draw(hoverX = null) {
     a.xs.forEach((x, i) => (i ? ctx.lineTo(X(x), Y(ysArr[i])) : ctx.moveTo(X(x), Y(ysArr[i]))));
     ctx.stroke(); ctx.setLineDash([]);
   };
-  line(a.yT, COL_TARGET);
+  if (!a.over) line(a.yT, COL_TARGET);
   line(a.yExp, COL_EXPIRY);
 
   // spot + breakevens
   ctx.strokeStyle = css("--warn"); ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
   ctx.beginPath(); ctx.moveTo(X(a.S0), PAD.t); ctx.lineTo(X(a.S0), H - PAD.b); ctx.stroke(); ctx.setLineDash([]);
   ctx.fillStyle = css("--warn"); ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-  ctx.fillText(`Spot ${fixed(a.S0)}`, X(a.S0), PAD.t + 12);
+  ctx.fillText(`${a.over ? "Settled at" : "Spot"} ${fixed(a.S0)}`, X(a.S0), PAD.t + 12);
   // ±1σ / ±2σ moves to the first expiry
   ctx.font = "10px Segoe UI, system-ui"; ctx.textBaseline = "top";
-  for (const k of [1, 2]) for (const sg of [-1, 1]) {
+  if (!a.over) for (const k of [1, 2]) for (const sg of [-1, 1]) {
     const x = a.S0 * Math.exp(sg * k * a.sd);
     if (!(x > x0 && x < x1)) continue;
     ctx.strokeStyle = alpha(css("--muted"), k === 1 ? 0.8 : 0.5); ctx.setLineDash([2, 4]); ctx.lineWidth = 1;
@@ -681,7 +707,7 @@ function hover(e) {
   const ex = a.yExp[i], tt = a.yT[i];
   tip.innerHTML = `<div class="num"><b>${fixed(a.xs[i])}</b> <span class="muted">(${((a.xs[i] / a.S0 - 1) * 100).toFixed(2)}%)</span></div>` +
     `<div class="num"><span style="color:${COL_EXPIRY}">■</span> Expiry <b class="${ex >= 0 ? "up" : "down"}">${signed(ex)}</b></div>` +
-    `<div class="num"><span style="color:${COL_TARGET}">■</span> ${targetLabel()} <b class="${tt >= 0 ? "up" : "down"}">${signed(tt)}</b></div>`;
+    (a.over ? "" : `<div class="num"><span style="color:${COL_TARGET}">■</span> ${targetLabel()} <b class="${tt >= 0 ? "up" : "down"}">${signed(tt)}</b></div>`);
   tip.classList.remove("hidden");
   const tx = mx + 14 + 170 > a.W ? mx - 180 : mx + 14;
   tip.style.left = `${tx}px`;
@@ -718,12 +744,12 @@ function renderTable(a, box) {
   const tgt = Math.min(a.targetMs, a.expMs);
   const cell = (v) => el("td", { class: `num ${v >= 0 ? "up" : "down"}` }, signed(v));
   box.replaceChildren(el("table", { class: "grid" },
-    el("tr", {}, ...["Spot", "Chg", "Chg %", `P&L ${targetLabel()}`, "P&L expiry"].map((h) => el("th", {}, h))),
+    el("tr", {}, ...["Spot", "Chg", "Chg %", ...(a.over ? [] : [`P&L ${targetLabel()}`]), "P&L expiry"].map((h) => el("th", {}, h))),
     ...levels.slice().reverse().map((S) => el("tr", { class: S === at ? "at" : "" },
       el("td", { class: "num" }, String(S)),
       el("td", { class: "num" }, signed(S - a.S0)),
       el("td", { class: "num" }, `${((S / a.S0 - 1) * 100).toFixed(2)}%`),
-      cell(a.booked + pnlAt(a.legs, S, tgt, a.ivShift, a.r)),
+      a.over ? null : cell(a.booked + pnlAt(a.legs, S, tgt, a.ivShift, a.r)),
       cell(a.booked + pnlAt(a.legs, S, a.expMs, 0, a.r))))));
 }
 
@@ -934,11 +960,11 @@ async function loadSavedList() {
 function fillSaved() {
   const sel = document.getElementById("st-saved");
   sel.replaceChildren(el("option", { value: "" }, st.saved.length ? "Saved strategies" : "No saved strategies"),
-    ...st.saved.map((s) => el("option", { value: s.id, selected: s.id === st.savedId }, `${s.name} · ${s.underlying}`)));
+    ...st.saved.map((s) => el("option", { value: s.id, selected: s.id === st.savedId }, `${s.name} · ${s.underlying}${s.legs.every((l) => l.over) ? " · expired" : ""}`)));
 }
 
 const specOf = (l) => ({ on: l.on, side: l.side, kind: l.kind, expiry: l.expiry, strike: l.strike, lots: l.lots, entry: l.entry,
-  exit: l.exit ?? null, iv: l.ivOver ?? null, lot_size: l.lot || lotSize(), multiplier: mult(),
+  exit: l.settled ? null : l.exit ?? null, iv: l.ivOver ?? null, lot_size: l.over ? l.lot : l.lot || lotSize(), multiplier: l.over ? l.mult : mult(),
   mark: l.mark ?? (isOpen(l) ? ltpOf(l) ?? null : null) });  // first saved: at the LTP shown
 
 async function saveStrategy() {
@@ -976,6 +1002,11 @@ async function deleteStrategy() {
 
 // a leg from a saved / position spec {side, kind, expiry, strike, lots, entry, token, symbol, on}; null if not listed
 async function legFromSpec(x) {
+  if (x.over) {
+    return { id: nextId++, on: x.on !== false, side: x.side, kind: x.kind, expiry: x.expiry, strike: x.strike, lots: x.lots, entry: x.entry, token: null,
+      symbol: `${st.underlying} ${expiryLabel(x.expiry)} ${x.kind === "FUT" ? "" : `${x.strike} `}${x.kind}`, iv: null, ivOver: x.iv ?? null, mark: x.mark ?? null,
+      lot: x.lot_size, mult: x.multiplier || 1, over: true, exit: x.exit ?? x.settle?.price ?? null, settled: x.exit == null ? x.settle?.und ?? null : null };
+  }
   if (!x.token) return null;
   const leg = { id: nextId++, on: x.on !== false, side: x.side, kind: x.kind, expiry: x.expiry, strike: x.kind === "FUT" ? null : x.strike,
     lots: x.lots, entry: x.entry, token: x.token, symbol: x.symbol, iv: null, lot: x.lot_size, tick: 0.05, exit: x.exit ?? null, ivOver: x.iv ?? null,
@@ -1006,11 +1037,13 @@ async function useLegs(underlying, specs, savedId = null) {
   fillSaved();
   renderAll();
   const gone = specs.length - legs.length;
-  if (gone) toast(`${gone} leg(s) skipped: expired or not listed`, "err");
+  if (gone) toast(`${gone} leg(s) skipped: not listed`, "err");
 }
 
 async function loadStrategy(s) {
   if (st.legs.length && !confirm(`Replace the current legs with "${s.name}"?`)) { fillSaved(); return; }
+  await loadSavedList();  // one may have expired since
+  s = st.saved.find((x) => x.id === s.id) || s;
   await useLegs(s.underlying, s.legs, s.id);
 }
 
@@ -1040,11 +1073,11 @@ async function fromPositions() {
 async function openCompare() {
   const cands = [];
   const cur = st.legs.filter((l) => l.on);
-  if (cur.length) cands.push({ id: "", name: "Current", legs: cur });
+  if (cur.some(isOpen)) cands.push({ id: "", name: "Current", legs: cur });
   for (const s of st.saved.filter((x) => x.underlying === st.underlying)) {
     const legs = [];
     for (const x of s.legs.filter((y) => y.on)) { const l = await legFromSpec(x); if (l) legs.push(l); }
-    if (legs.length) cands.push({ id: s.id, name: s.name, legs });
+    if (legs.some(isOpen)) cands.push({ id: s.id, name: unpricedLegs(legs).length ? `${s.name} (without ${unpricedLegs(legs).length} expired leg(s))` : s.name, legs });
   }
   if (cands.length < 2) { toast(`Nothing to compare: save another ${st.underlying} strategy`, "err"); return; }
   cands.slice(0, 4).forEach((c, i) => { c.slot = i; });
@@ -1112,7 +1145,7 @@ async function openCompare() {
 async function openPortfolio() {
   await loadSavedList();
   const table = el("table", { class: "grid" });
-  const note = el("span", { class: "muted", style: "font-size:12px" }, "Open legs at LTP, closed legs at exit");
+  const note = el("span", { class: "muted", style: "font-size:12px" }, "Open legs at LTP, closed legs at exit, expired legs at settlement");
   const tipEntry = "From each leg's Entry price, as if traded there";
   const tipMoved = "From each leg's LTP when first saved";
   const bg = el("div", { class: "modal-bg", onclick: (e) => { if (e.target === bg) close(); } },
@@ -1123,14 +1156,15 @@ async function openPortfolio() {
   document.body.append(bg);
   let timer = null;
   const close = () => { clearInterval(timer); bg.remove(); };
-  const head = el("tr", {}, ...[["Name"], ["Underlying"], ["Saved"], ["Legs"], ["Booked", "Closed legs, from Entry to exit"], ["P&L at entry", tipEntry], ["Since saved", tipMoved], [""]]
+  const head = el("tr", {}, ...[["Name"], ["Underlying"], ["Saved"], ["Legs"], ["Booked", "Closed and expired legs, from Entry to exit"], ["P&L at entry", tipEntry], ["Since saved", tipMoved], [""]]
     .map(([h, t], i) => el("th", { class: i < 3 ? "l" : "", title: t || "" }, h)));
   const paint = (pnl) => {
     if (!st.saved.length) { table.replaceChildren(head, el("tr", {}, el("td", { class: "l muted", colspan: 8 }, "No saved strategies"))); return; }
     let tb = 0, tp = 0, tm = 0;
     const rows = st.saved.map((s) => {
       const p = pnl?.[s.id];
-      const open = s.legs.filter((l) => l.on && l.exit == null).length, closed = s.legs.filter((l) => l.on && l.exit != null).length;
+      const on = s.legs.filter((l) => l.on), over = on.filter((l) => l.over).length;
+      const open = on.filter((l) => l.exit == null && !l.over).length, closed = on.length - over - open;
       if (p) { tb += p.booked; tp += p.pnl; tm += p.moved; }
       const marked = s.legs.some((l) => l.on && l.mark != null);
       const val = (v, miss, more = "") => el("td", { class: `num ${v == null ? "" : v >= 0 ? "up" : "down"}`,
@@ -1140,7 +1174,7 @@ async function openPortfolio() {
         el("td", { class: "l" }, s.name),
         el("td", { class: "l" }, s.underlying),
         el("td", { class: "l" }, s.saved ? new Date(s.saved * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }) : "-"),
-        el("td", { class: "num" }, closed ? `${open} open · ${closed} closed` : `${open}`),
+        el("td", { class: "num" }, closed || over ? [[open, "open"], [closed, "closed"], [over, "expired"]].filter(([n]) => n).map((x) => x.join(" ")).join(" · ") : `${open}`),
         val(p?.booked), val(p?.pnl, p?.missing),
         !p ? val(null) : !marked ? el("td", { class: "num muted", title: "Saved before saved prices were kept: save it again to start" }, "-")
           : val(p.moved, p.missing, p.unmarked ? `${p.unmarked} leg(s) saved without a price, left out` : ""),

@@ -78,7 +78,7 @@
           <span class="title" id="chart-title">NIFTY 50</span>
           <span class="num" id="chart-ltp"></span>
           <div class="seg" id="chart-intervals">
-            <button data-iv="1m">1m</button><button data-iv="5m" class="on">5m</button><button data-iv="15m">15m</button><button data-iv="1h">1h</button><button data-iv="1D">1D</button><button data-iv="1W">1W</button>
+            <button data-iv="1m">1m</button><button data-iv="5m" class="on">5m</button><button data-iv="15m">15m</button><button data-iv="1h">1h</button><button data-iv="1D">1D</button><button data-iv="1W">1W</button><button data-iv="1mo" title="1 month">1mo</button>
           </div>
           <div class="spacer"></div>
           <div class="chart-search"><input class="field" id="chart-q" placeholder="Chart: index, stock, future, option" autocomplete="off"><div class="search-results hidden" id="chart-results"></div></div>
@@ -248,7 +248,7 @@
           <input class="field num" id="mv-pct" type="number" min="0" step="0.25" style="width:70px">
           <span class="muted" id="mv-span">% or more in the last</span>
           <input class="field num" id="mv-minutes" type="number" min="1" step="1" style="width:64px">
-          <div class="seg" id="mv-unit" title="Minutes / hours: up to 24 hours back. Days: since the close that many sessions ago. Since open: from today's open."><button data-u="min">minutes</button><button data-u="hours">hours</button><button data-u="days">days</button><button data-u="open">since open</button></div>
+          <div class="seg" id="mv-unit" title="Minutes / hours: up to 24 hours back. Days: since the close that many sessions ago (up to 120). Months: since the close on that day, up to 6 months ago. Since open: from today's open."><button data-u="min">minutes</button><button data-u="hours">hours</button><button data-u="days">days</button><button data-u="months">months</button><button data-u="open">since open</button></div>
           <div class="seg" id="mv-minute-presets"></div>
           <div class="spacer"></div>
           <label class="muted" style="font-size:12px"><input type="checkbox" id="mv-auto"> auto-refresh</label>
