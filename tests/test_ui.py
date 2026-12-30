@@ -365,8 +365,13 @@ def test_lots_and_quantity_go_together(p, both):
 
 def test_order_types_and_prices(p, al):
     a = al.new().add()
-    assert a.rows()[0]["type"] == "LIMIT" and "at LTP" in p.text("#al-legs .otype")
+    assert a.rows()[0]["type"] == "MARKET" and "at LTP" not in p.text("#al-legs .otype")
+    a.cell(0, ".otype select", "LIMIT")
+    assert "at LTP" in p.text("#al-legs .otype")
+    a.cell(0, ".otype select", "MARKET")
     a.pick(0, 1, "26300")
+    a.row(0, lambda x: x["type"] == "MARKET" and x["price"] is None and x["ltp"] > 0)
+    a.cell(0, ".otype select", "LIMIT")  # its price starts at the LTP
     r = a.row(0, lambda x: x["price"] and x["ltp"] > 0)
     assert float(r["price"]) == pytest.approx(r["ltp"], abs=0.06)
     for typ, boxes in (("SL", 2), ("SL-M", 1), ("MARKET", 0), ("LIMIT", 1)):
@@ -383,7 +388,7 @@ def test_order_types_and_prices(p, al):
     l, = a.saved()[0]["legs"]
     assert (l["order_type"], l["price"], l["trigger_price"], l["atm"]) == ("SL", 120, 118, None)
     a.pick(0, 1, "ATM")  # no stop order on an ATM leg
-    a.row(0, lambda x: x["type"] == "LIMIT" and x["price"] is None)
+    a.row(0, lambda x: x["type"] == "MARKET" and x["price"] is None)
 
 
 def test_the_same_leg_twice(p, both):
@@ -606,7 +611,7 @@ def test_an_algo_from_start_to_square_off(p, al):
     a.start()
     text = p.until(lambda: p.dialogs and p.dialogs[-1])
     p.idle()
-    assert a.state() == "draft" and "NIFTY ATM CE (now NIFTY26122926150CE) LMT at LTP NRML (new trade)" in text and "NIFTY ATM-1 PE" in text
+    assert a.state() == "draft" and "NIFTY ATM CE (now NIFTY26122926150CE) MKT NRML (new trade)" in text and "NIFTY ATM-1 PE" in text
     assert "Entry: when the entry rule is TRUE" in text and "Entry rule 1: LTP(NIFTY)>=26400 → enter" in text and "TRUE NOW" not in text and "paper (simulated)" in text
     p.answer = True
     a.start(), a.state("waiting")
@@ -736,7 +741,7 @@ def test_the_product_follows_what_is_traded(p, al):
     sent = lambda: sorted((o["symbol"][:8], o["product"], o["status"]) for o in p.server.get("/api/orders"))
     a = al.new()
     assert seen() == ["NRML", ["NRML", "MIS"]]
-    a.add(), a.name(0, "RELIANCE", "Enter"), a.row(0, lambda r: r["sym"] == "RELIANCE" and r["price"])
+    a.add(), a.name(0, "RELIANCE", "Enter"), a.row(0, lambda r: r["sym"] == "RELIANCE" and r["ltp"] > 0)
     assert seen() == ["CNC", ["CNC", "MIS"]]
     a.start(), a.state("done")
     assert "BUY 1 RELIANCE" in p.dialogs[-1] and " CNC " in p.dialogs[-1] and "NRML" not in p.dialogs[-1]
@@ -745,7 +750,7 @@ def test_the_product_follows_what_is_traded(p, al):
     p.server.post("/api/paper/reset")
     a.new().add()
     assert seen()[0] == "NRML"
-    a.add(), a.name(1, "INFY", "Enter"), a.row(1, lambda r: r["sym"] == "INFY" and r["price"])
+    a.add(), a.name(1, "INFY", "Enter"), a.row(1, lambda r: r["sym"] == "INFY" and r["ltp"] > 0)
     assert seen() == ["NRML / CNC", ["NRML / CNC", "MIS"]]
     a.btn("Save to basket"), p.until("T.all('.modal').length"), p.click(".modal", "New basket"), p.toast("Added to basket")
     assert [x["product"] for x in p.server.get("/api/baskets")[0]["items"]] == ["NRML", "CNC"]
@@ -754,7 +759,7 @@ def test_the_product_follows_what_is_traded(p, al):
     # MIS, kept when the instrument changes
     p.server.post("/api/paper/reset")
     a.new().add(), p.js(f"T.set({box},'MIS')")
-    a.name(0, "TCS", "Enter"), a.row(0, lambda r: r["sym"] == "TCS" and r["price"])
+    a.name(0, "TCS", "Enter"), a.row(0, lambda r: r["sym"] == "TCS" and r["ltp"] > 0)
     assert seen() == ["MIS", ["CNC", "MIS"]]
     a.start(), a.state("done")
     assert " MIS " in p.dialogs[-1] and sent() == [("TCS", "MIS", "COMPLETE")]
@@ -850,12 +855,12 @@ def test_legs_from_positions(p, both):
 
 def test_legs_to_a_basket_and_back(p, al):
     a = al.new().add(2)
-    a.pick(1, 1, "26300"), a.row(1, lambda x: x["sym"].endswith("26300PE") and x["price"])
+    a.pick(1, 1, "26300"), a.row(1, lambda x: x["sym"].endswith("26300PE"))
     a.btn("Save to basket")
     p.until("T.all('.modal').length")
     p.click(".modal", "New basket"), p.toast("Added to basket")
     b, = p.server.get("/api/baskets")
-    assert [(x["instrument"]["symbol"], x["side"], x["qty"], x["order_type"]) for x in b["items"]] == [("NIFTY26122926150CE", "BUY", 65, "LIMIT"), ("NIFTY26122926300PE", "BUY", 65, "LIMIT")]
+    assert [(x["instrument"]["symbol"], x["side"], x["qty"], x["order_type"]) for x in b["items"]] == [("NIFTY26122926150CE", "BUY", 65, "MARKET"), ("NIFTY26122926300PE", "BUY", 65, "MARKET")]
     a.new().btn("+ From basket"), a.btn("Add")
     p.toast("Added 2 leg(s)")
     assert [x["sym"].split()[0] for x in a.rows()] == ["NIFTY26122926150CE", "NIFTY26122926300PE"]

@@ -102,8 +102,8 @@ interface ListPart {
   upsert(a: Algo): void; reloadAlgos(): Promise<void>;
 }
 interface FormPart {
-  newAlgo(): void; add(inst: Inst, leg?: { side?: Side; qty?: number; held?: boolean; avg_price?: number }): void; pushLeg(f: Form, inst: Inst, l: FormLeg): void;
-  atLtp(f: Form, l: FormLeg, inst: Inst): void; touch(): void; legProblem(l: FormLeg, mode: string): string; formProblems(f: Form): string[];
+  newAlgo(): void; add(inst: Inst, leg?: { side?: Side; qty?: number; held?: boolean; avg_price?: number }): void; pushLeg(f: Form, l: FormLeg): void;
+  atLtp(f: Form, l: FormLeg, inst: { token: number; tick_size?: number | null }): void; touch(): void; legProblem(l: FormLeg, mode: string): string; formProblems(f: Form): string[];
   checkForm(what: string): boolean; guarded<T>(fn: () => T | Promise<T>): Promise<T | undefined>; payload(): any; save(quiet?: boolean): Promise<boolean>;
   testBody(expr: string): object;
 }

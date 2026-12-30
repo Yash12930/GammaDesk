@@ -98,7 +98,7 @@ export function rulesPart(ui) {
       if (e.target.value === "same") return;
       const i = onLeg(legInsts.find(({ n }) => String(n) === e.target.value));
       Object.assign(x, i);
-      if (i.leg != null) { x.price = 0; x.trigger_price = 0; if (needTrig(x.order_type)) x.order_type = "LIMIT"; }
+      if (i.leg != null) { x.price = 0; x.trigger_price = 0; if (needTrig(x.order_type)) x.order_type = "MARKET"; }
       if (!x.qty) { x.qty = i.lot_size; qty.value = x.qty; }  // a typed quantity is kept (red if not a lot multiple)
       check(); ui.touch(); ui.renderDetail();
     } },

@@ -99,7 +99,7 @@ export function legsPart(ui) {
     let atm = null;
     for (let s = 0; !atm; s++) atm = /** @type {Atm[]} */ ([{ name, kind: "CE", steps: s, expiry }, { name, kind: "PE", steps: -s || 0, expiry }]).find((x) => !taken.has(atmKey(x)));
     /** @type {FormLeg} */
-    const l = { token: 0, symbol: "", side: "BUY", lots: 1, lot_size: 1, held: false, order_type: isAlerts ? "MARKET" : "LIMIT", price: 0, trigger_price: 0 };
+    const l = { token: 0, symbol: "", side: "BUY", lots: 1, lot_size: 1, held: false, order_type: "MARKET", price: 0, trigger_price: 0 };
     f.legs.push(l);
     await ui.setAtm(f, l, atm);
   }
@@ -115,7 +115,12 @@ export function legsPart(ui) {
       placeholder: title === "Trigger price" ? "trg" : "price", title: `${title} (tick ${tick})`,
       value: l[key] || "", oninput: (e) => { l[key] = e.target.value === "" ? 0 : Number(e.target.value); e.target.classList.toggle("bad", bad(key)); ui.touch(); } });
     return el("span", { class: "otype" },
-      el("select", { onchange: (e) => { l.order_type = e.target.value; ui.touch(); ui.renderDetail(); } },
+      el("select", { onchange: (e) => {
+        l.order_type = e.target.value;
+        const leg = A.form.legs.find((x) => x === l);  // not a rule's order
+        if (l.order_type === "LIMIT" && leg && !leg.atm && leg.token && !Number(leg.price)) ui.atLtp(A.form, leg, { token: Number(leg.token), tick_size: leg.tick_size });
+        ui.touch(); ui.renderDetail();
+      } },
         ...(floats ? ["MARKET", "LIMIT"] : ORDER_TYPES).map((t) => el("option", { selected: t === l.order_type }, t))),
       floats ? (l.order_type === "LIMIT" ? el("span", { class: "muted", title: "At the contract's LTP when the order is sent" }, "at LTP") : null)
         : needPrice(l.order_type) ? num("price", "Limit price") : null,
@@ -201,7 +206,7 @@ export function legsPart(ui) {
         if (isLeg(p)) { skipped.push(p.symbol); continue; }  // checked again after the wait
         (A.posAvg ||= new Map()).set(Number(p.token), Number(p.avg_price));
         (A.posQty ||= new Map()).set(Number(p.token), Number(p.qty));
-        ui.pushLeg(f, inst, { token: inst.token, symbol: inst.symbol, side: p.qty > 0 ? "BUY" : "SELL",
+        ui.pushLeg(f, { token: inst.token, symbol: inst.symbol, side: p.qty > 0 ? "BUY" : "SELL",
           lots: Math.max(1, Math.round(Math.abs(p.qty) / inst.lot_size)), lot_size: inst.lot_size, kind: inst.kind, exchange: inst.exchange,
           name: inst.name, expiry: inst.expiry, strike: inst.strike, multiplier: inst.multiplier || 1, tick_size: inst.tick_size || null, held: true });
       }

@@ -47,7 +47,7 @@ export function instrumentPart(ui) {
     if (!l.atm && was) for (const r of f.rules) for (const x of r.actions) if (x.leg == null && Number(x.token) === Number(was)) x.leg = n;
     Object.assign(l, { atm, name: atm.name, kind: atm.kind }); delete l.srv;
     for (const x of [l, ...f.rules.flatMap((r) => r.actions.filter((y) => y.leg === n))]) {
-      if (needTrig(x.order_type)) x.order_type = "LIMIT";
+      if (needTrig(x.order_type)) x.order_type = "MARKET";
       x.price = 0; x.trigger_price = 0;
     }
     ui.touch(); ui.renderDetail();

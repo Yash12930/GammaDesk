@@ -38,24 +38,21 @@ export function formPart(ui) {
     }
     const side = held ? (leg.qty > 0 ? "BUY" : "SELL") : leg.side || "BUY";
     const lots = Math.max(1, Math.round(Math.abs(Number(leg.qty) || lot) / lot));
-    pushLeg(f, inst, { token: inst.token, symbol: inst.symbol, side, lots, lot_size: lot, kind: inst.kind, exchange: inst.exchange,
+    pushLeg(f, { token: inst.token, symbol: inst.symbol, side, lots, lot_size: lot, kind: inst.kind, exchange: inst.exchange,
       name: inst.name, expiry: inst.expiry, strike: inst.strike,
       multiplier: inst.multiplier || 1, tick_size: inst.tick_size || null, ...(held ? { held: true } : {}) });
     touch(); ui.renderDetail();
     toast(`Added ${held ? "held " : ""}${side} ${int(lots * lot)} ${instLabel(inst)} to ${noun} "${f.name}"`, "ok");
   }
 
-  // a new leg of the form f: its entry order is a LIMIT at the LTP (an alert sends nothing)
-  /** @param {Form} f @param {Inst} inst @param {FormLeg} l */
-  function pushLeg(f, inst, l) {
-    if (!isAlerts) {
-      l.order_type = "LIMIT";
-      atLtp(f, l, inst);
-    }
-    f.legs.push(l);
+  // a new leg of the form f: its entry order is MARKET until changed (an alert sends nothing)
+  /** @param {Form} f @param {FormLeg} l */
+  function pushLeg(f, l) {
+    f.legs.push({ ...l, order_type: "MARKET", price: 0, trigger_price: 0 });
   }
 
-  /** @param {Form} f @param {FormLeg} l @param {Inst} inst */
+  // a leg's price: the LTP, on the tick
+  /** @param {Form} f @param {FormLeg} l @param {{ token: number, tick_size?: number | null }} inst */
   function atLtp(f, l, inst) {
     l.price = ltpLimit(inst, l.side, (p) => {
       if (!p || Number(l.price) || l.atm || Number(l.token) !== inst.token || A.form !== f || !f.legs.includes(l)) return;
