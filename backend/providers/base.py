@@ -138,8 +138,9 @@ class Provider:
         if at > now:
             time.sleep(at - now)
 
-    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime) -> list[dict]:
-        """Rows of {time (epoch seconds, UTC), open, high, low, close, volume} (+ oi for F&O)."""
+    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime, continuous: bool = False) -> list[dict]:
+        """Rows of {time (epoch seconds, UTC), open, high, low, close, volume} (+ oi for F&O).
+        continuous (a future's daily candles only): of the contracts that expired before it, when they were the near one."""
         raise NotImplementedError
 
     # -- broker -------------------------------------------------------------

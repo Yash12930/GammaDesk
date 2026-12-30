@@ -2,6 +2,7 @@
 import datetime as dt
 import json
 import time
+from array import array
 
 import pytest
 from conftest import DATA, IST, NOW, real_wait
@@ -23,7 +24,7 @@ class Feed:
             Instrument(1, "AAA", "NSE", "AAA", "EQ"), Instrument(2, "BBB", "NSE", "BBB", "EQ"), Instrument(3, "CCC", "NSE", "CCC", "EQ"),
             Instrument(11, "AAA27JANFUT", "NFO", "AAA", "FUT", exp), Instrument(12, "BBB27JANFUT", "NFO", "BBB", "FUT", exp),
             Instrument(21, "GOLD27JANFUT", "MCX", "GOLD", "FUT", exp), Instrument(22, "GOLD27FEBFUT", "MCX", "GOLD", "FUT", exp + dt.timedelta(30)),
-            *(Instrument(30 + i, s, "NSE", s, "EQ") for i, s in enumerate(["DDD-BE", "EEE-SM", "BAJAJ-AUTO", "NAM-INDIA", "FF"])),
+            *(Instrument(30 + i, s, "NSE", s, "EQ") for i, s in enumerate(["DDD-BE", "EEE-SM", "BAJAJ-AUTO", "NAM-INDIA", "FF", "GOLDBEINAV"])),
             Instrument(40, "AAA", "BSE", "AAA", "EQ")])
         self.px = {t: (100.0, 100.0, 100.0) for t in self.instruments.by_token}
         self.live, self.down, self.hist, self.asked, self.on_price = set(), None, {}, [], None
@@ -39,9 +40,9 @@ class Feed:
             raise self.down
         return {t: dict(zip(("ltp", "open", "close"), self.px[t])) for t in tokens if t in self.px}
 
-    def candles(self, inst, interval, start, end):
-        self.asked.append((inst.token, interval))
-        rows = self.hist.get((inst.token, interval), [])
+    def candles(self, inst, interval, start, end, continuous=False):
+        self.asked.append((inst.token, "before" if continuous else interval))
+        rows = self.hist.get((inst.token, self.asked[-1][1]), [])
         if isinstance(rows, Exception):
             raise rows
         return [{"time": int(t), "close": c} for t, c in rows]
@@ -51,7 +52,7 @@ class Feed:
 def s(w):
     f = Feed()
     x = sc.Scanner(lambda: f, 10, 60)
-    x.f = f
+    x.f, x._ahead, x.daily.ahead = f, True, lambda tokens: None   # nothing is fetched ahead, unless a test does
     return x
 
 
@@ -114,7 +115,7 @@ def test_asked_for_what_there_is_not(s, a):
 def test_the_page_gets_a_400(w, client):
     for q in ("universe=x", "direction=x", "pct=nan", "minutes=nan", "pct=inf"):
         assert client.get(f"/api/scanner?{q}").status_code == 400, q
-    assert client.get("/api/scanner/universes").json()["max_days"] == 120
+    assert client.get("/api/scanner/universes").json()["max_days"] == 250
 
 
 def test_an_old_price_is_not_shown(s, clock):
@@ -225,6 +226,7 @@ def test_a_restart_keeps_the_samples(s, clock):
     go(s, clock, 600, AAA=105)
     clock.go(20)
     new = sc.Scanner(lambda: s.f, 10, 60)
+    new._ahead, new.daily.ahead = True, lambda tokens: None
     new.sample()
     r = new.scan("fno", 10, 2)
     assert hits(r) == {"AAA": 5.0} and not r["loading"] and not s.f.asked
@@ -317,7 +319,7 @@ def test_sessions_back(s):
     r = until(s, "fno", 5, 1, days=2)
     assert hits(r) == {"AAA": 25.0} and r["rows"][0]["ref_date"] == "2026-12-24" and r["too_new"] == 1
     assert hits(s.scan("fno", 5, 1, days=4)) == {"AAA": 57.14} and s.scan("fno", 5, 1, days=5)["too_new"] == 2
-    assert s.scan("fno", 5, 1, days=500)["days"] == 120
+    assert s.scan("fno", 5, 1, days=500)["days"] == 250
 
 
 @pytest.mark.parametrize("day,n,want", [("2026-12-28", 6, "2026-06-28"), ("2026-12-31", 1, "2026-11-30"), ("2026-03-31", 1, "2026-02-28"), ("2027-01-15", 2, "2026-11-15"), ("2027-01-31", 1, "2026-12-31")])
@@ -333,11 +335,12 @@ def test_months_back(s):
     r = until(s, "fno", 5, 1, months=1)
     assert hits(r) == {"AAA": 50.0} and r["rows"][0]["ref_date"] == "2026-11-27" and r["too_new"] == 1 and r["months"] == 1 and "days" not in r
     r = s.scan("fno", 5, 1, months=99)
-    assert r["months"] == 6 and hits(r) == {"AAA": 100.0} and r["rows"][0]["ref_date"] == "2026-06-26"
+    assert r["months"] == 12 and not hits(r) and r["too_new"] == 2
+    assert hits(s.scan("fno", 5, 1, months=6)) == {"AAA": 100.0}
     assert len(s.f.asked) == 2  # one history call each, however far back
 
 
-def test_closes_saved_before_they_went_back_six_months(s):
+def test_closes_saved_before_they_went_back_a_year(s):
     s.f.px[1] = s.f.px[2] = (110, 101, 100)
     s.f.hist = {(k, "1D"): daily((D("2026-06-26"), 50), (THU, 80), (FRI, 100)) for k in (1, 2)}
     s.sample()
@@ -447,9 +450,11 @@ def test_days_from_nse_s_files(s):
     assert real_wait(lambda: {t for t, _ in s.f.asked} >= {2, 3}) and 1 not in {t for t, _ in s.f.asked}
 
 
-@pytest.mark.parametrize("q", [(52, 51, 50), (110, 93, 100)])  # another previous close; opened 7% lower
-def test_a_file_that_may_not_be_adjusted_is_not_used(s, q):
+@pytest.mark.parametrize("q,blind", [((52, 51, 50), ()), ((110, 74, 100), ()), ((110, 134, 100), ()), ((110, 93, 100), ("2026-12-25",))])
+def test_a_file_that_may_not_be_adjusted_is_not_used(s, q, blind):
+    """Another previous close, an open far from it, or not even that far when NSE's list of actions isn't known."""
     s.files = Files({"AAA": [80, 90, 100], "BBB": [80, 90, 100]})
+    s.files.t = s.files.t._replace(blind=blind)
     s.f.px[1] = q
     s.sample()
     r = s.scan("fno", 5, 1, days=2)
@@ -496,6 +501,201 @@ def test_the_candles_of_a_stock_with_a_gap_are_kept(s, clock):
     s.daily.closes[2]["at"] = at(THU)  # on the day of the gap itself: not sure to be adjusted for it
     s.scan("fno", 5, 1, days=3)
     assert real_wait(lambda: s.f.asked == [(2, "1D")])
+
+
+def test_a_fall_without_an_action_is_a_fall(s):
+    s.files = Files({"AAA": [80, 90, 100], "BBB": [80, 90, 100]})
+    s.f.px[1] = (81, 80, 100)
+    s.sample()
+    assert hits(s.scan("fno", 5, 1, "down", days=2)) == {"AAA": -10.0} and not s.f.asked
+
+
+@pytest.mark.parametrize("close", [100, 50])  # Kite's previous close on the day of a 1:1 bonus, adjusted or not
+def test_an_action_today(s, clock, close):
+    s.files = Files({"AAA": [80, 90, 100], "BBB": [80, 90, 100]})
+    s.files.t = s.files.t._replace(today={"AAA": 0.5, "BBB": None})
+    s.f.px[1], s.f.px[2] = (54, 51, close), (54, 99, 100)
+    s.f.hist = {(2, "1D"): daily((WED, 40), (THU, 45), (FRI, 50))}
+    s.daily.closes = {2: {"at": NOW.replace(hour=1).timestamp(), "span": 425, "bars": [["2026-12-24", 90], ["2026-12-25", 100]]}}  # from before it
+    s.sample()
+    r = s.scan("fno", 5, 1, days=2)
+    assert hits(r) == {"AAA": 20.0} and r["loading"] == 1    # BBB: a demerger; its candles, fetched today
+    assert hits(until(s, "fno", 5, 1, days=2)) == {"AAA": 20.0, "BBB": 20.0} and s.f.asked == [(2, "1D")]
+    s.f.px[1] = (100, 0, close)     # no trade yet today: its price is from before the bonus
+    clock.go(60), s.sample()
+    assert hits(s.scan("fno", 5, 1, days=2))["AAA"] == 11.11
+    clock.to(NOW.replace(hour=9, minute=5))    # not trading yet: Friday's prices, nothing to adjust
+    s.f.px[1] = s.f.px[2] = (100, 95, 90)
+    s.now.clear(), s.sample()
+    assert hits(s.scan("fno", 5, 1, days=2)) == {"AAA": 25.0, "BBB": 25.0}
+
+
+def test_a_stock_that_does_not_trade_every_day(s):
+    s.files = Files({"AAA": [80, 0, 0], "BBB": [0, 0, 100]}, {"AAA": 0, "BBB": 2})
+    s.f.px[1], s.f.px[2] = (100, 80, 80), (110, 100, 100)
+    s.sample()
+    r = s.scan("fno", 5, 1, days=2)
+    assert hits(r) == {"AAA": 25.0} and r["rows"][0]["ref_date"] == "2026-12-23"   # its last close before then
+    assert r["too_new"] == 1 and not s.f.asked      # no trade before then: nothing to ask the broker for
+
+
+def test_the_files_do_not_hold_up_commodities(s):
+    s.files = Files({"AAA": [80, 90, 100]})
+    s.files.t, s.files.loading = None, True
+    s.f.hist = {(21, "1D"): daily((D("2025-01-01"), 1), (WED, 80), (THU, 90), (FRI, 100))}
+    s.sample()
+    assert hits(until(s, "mcx", 5, 1, days=2)) == {"GOLD27JANFUT": 11.11}
+
+
+def test_a_contract_younger_than_that(s, tmp_path):
+    """Compared with the contract that was the near one then, and marked."""
+    s.f.px[21] = (120, 101, 100)
+    s.f.hist = {(21, "1D"): daily((D("2026-11-30"), 90), (FRI, 100)), (21, "before"): daily((D("2025-12-26"), 60), (D("2026-11-27"), 80), (D("2026-11-30"), 85))}
+    s.daily.closes = {21: {"at": time.time(), "span": 425, "bars": [["2026-11-30", 90], ["2026-12-25", 100]]}}   # saved before they went on
+    s.sample()
+    r = until(s, "mcx", 5, 1, months=12)
+    assert hits(r) == {"GOLD27JANFUT": 100.0} and r["rows"][0]["rolled"] and r["rolled"] == 1 and r["rows"][0]["ref_date"] == "2025-12-26"
+    assert s.f.asked == [(21, "1D"), (21, "before")]
+    r = s.scan("mcx", 5, 1, days=2)
+    assert hits(r) == {"GOLD27JANFUT": 33.33} and not r["rows"][0]["rolled"] and r["rolled"] == 0      # its own bar where there is one
+    assert not s.scan("mcx", 5, 1, since_open=True)["rows"][0]["rolled"]
+
+
+def test_earlier_contracts_that_cannot_be_read(s, clock):
+    s.f.hist = {(21, "1D"): daily((THU, 90), (FRI, 100)), (21, "before"): OSError("400")}
+    s.sample()
+    assert hits(until(s, "mcx", 5, 1, days=2)) == {"GOLD27JANFUT": 11.11}
+    r = s.scan("mcx", 5, 1, months=3)
+    assert r["too_new"] == 1 and not r["error"] and len(s.f.asked) == 2
+    s.f.hist[(21, "before")] = daily((D("2026-09-25"), 50), (D("2026-11-27"), 80))
+    clock.go(sc.AHEAD_RETRY + 1)      # tried again in a while, its own bars in use meanwhile
+    s.sample()
+    assert hits(s.scan("mcx", 5, 1, days=2)) == {"GOLD27JANFUT": 11.11}
+    assert real_wait(lambda: hits(s.scan("mcx", 5, 1, months=3)) == {"GOLD27JANFUT": 100.0}) and len(s.f.asked) == 4
+
+
+def test_the_list_asked_for_last_is_first(s, clock):
+    """Not after the thousands of another list, and what nobody waits for any more is dropped."""
+    d = s.daily
+    with d._cv:
+        d.get([1, 2]), clock.go(1), d.get([3, 11]), clock.go(1), d.get([1])
+        d.get([12, 1], asked=sc.AHEAD)
+        assert list(d._want) == [1, 2, 3, 11, 12]
+    assert real_wait(lambda: len(s.f.asked) == 5) and [t for t, _ in s.f.asked] == [1, 3, 11, 2, 12]
+    s.f.asked.clear()
+    with d._cv:
+        d.closes.clear()
+        d.get([1]), clock.go(21), d.get([2]), d.get([12], asked=sc.AHEAD)
+    assert real_wait(lambda: len(s.f.asked) == 2) and [t for t, _ in s.f.asked] == [2, 12]
+
+
+def test_what_is_being_fetched_is_not_fetched_again(s, monkeypatch):
+    """The page asks every second, a fetch takes about half of one."""
+    candles = s.f.candles
+
+    def slow(inst, *a, **k):
+        for _ in range(3):
+            s.daily.get([1, 2]), s.minutes.price_at([1, 2], time.time() - 600)
+        return candles(inst, *a, **k)
+    monkeypatch.setattr(s.f, "candles", slow)
+    s.f.hist = {(k, iv): [(time.time() - 700, 5)] for k in (1, 2) for iv in ("1D", "1m")}
+    s.daily.get([1, 2]), s.minutes.price_at([1, 2], time.time() - 600)
+    assert real_wait(lambda: len(s.daily.closes) == 2 == len(s.minutes.bars))
+    time.sleep(0)
+    assert sorted(s.f.asked) == [(1, "1D"), (1, "1m"), (2, "1D"), (2, "1m")] and not s.daily.pending() and not s.minutes.pending()
+
+
+def test_commodities_are_fetched_ahead(s, clock):
+    del s.daily.ahead
+    s._ahead = False
+    s.f.hist = {(21, "1D"): OSError("no login")}
+    s.sample()
+    assert real_wait(lambda: s.daily._failed and 21 in s.minutes.bars)
+    n = len(s.f.asked)
+    s.sample()
+    assert not s.daily.pending() and len(s.f.asked) == n      # not again and again
+    s.f.hist = {(21, "1D"): daily((D("2025-01-01"), 1), (THU, 80), (FRI, 100))}
+    clock.go(sc.AHEAD_RETRY + 1)
+    s.sample()
+    assert real_wait(lambda: 21 in s.daily.closes)
+    r = s.scan("mcx", 5, 1, days=2)
+    assert hits(r) == {"GOLD27JANFUT": 25.0} and not r["loading"]
+
+
+# ------------------------------------------------------------------ many at once
+@pytest.fixture
+def bulk(s, clock, monkeypatch):
+    """Yahoo, as {symbol: [(time, close)]} or an exception; asked: the symbols of each call."""
+    answer, asked = {}, []
+
+    def closes(symbols):
+        asked.append(sorted(symbols))
+        return known(symbols), True
+
+    def known(symbols):
+        if "down" in answer:
+            raise RuntimeError("HTTP 429")
+        return {k: (array("q", [int(t) for t, _ in v]), array("f", [c for _, c in v])) for k, v in answer.items() if k in symbols}
+    monkeypatch.setattr(sc.yahoo, "minute_closes", closes)
+    s.f.daily_files = True
+    s.files = Files({"AAA": [80, 90, 100]})
+    s.sample()
+    clock.go(1800)
+    s.f.px[1], s.f.px[2] = (120, 100, 100), (110, 100, 100)
+    s.sample()
+    s.answer, s.bulk = answer, asked
+    return s
+
+
+def test_a_gap_is_filled_many_at_once(bulk):
+    s, t = bulk, time.time()
+    s.answer.update(AAA=[(t - 3600, 90), (t - 660, 100), (t - 60, 120.5)], BBB=[(t - 660, 100), (t - 60, 105)])
+    s.f.hist = {(2, "1m"): [(t - 660, 88)]}
+    r = until(s, "fno", 10, 2)
+    assert hits(r) == {"BBB": 25.0, "AAA": 20.0} and s.bulk == [["AAA", "BBB"]] and s.f.asked == [(2, "1m")]   # BBB's latest there isn't the live price
+    assert hits(s.scan("fno", 40, 2))["AAA"] == 33.33 and len(s.bulk) == 1    # further back: already there
+    assert until(s, "mcx", 10, 2)["priced"] == 0 and s.f.asked[-1] == (21, "1m")
+
+
+@pytest.mark.parametrize("last,ago,used", [(110, 3000, True), (110.5, 3000, False), (110.5, 100, True), (112, 10, False)])
+def test_yahoo_s_latest_must_be_the_live_price(bulk, last, ago, used):
+    """BBB is at 110. Without a candle for minutes it hasn't traded, so its price is still that one, or Yahoo is behind."""
+    s, t = bulk, time.time()
+    s.answer.update(AAA=[(t - 60, 120)], BBB=[(t - 7000, 100), (t - ago, last)])
+    s.f.hist = {(2, "1m"): [(t - 7000, 50)]}
+    until(s, "fno", 60, 2)
+    assert s.f.asked == ([] if used else [(2, "1m")])
+
+
+def test_without_yahoo(bulk, clock):
+    s, t = bulk, time.time()
+    s.answer["down"] = 1
+    s.f.hist = {(k, "1m"): [(t - 660, 100)] for k in (1, 2)}
+    r = until(s, "fno", 10, 2)
+    assert hits(r) == {"AAA": 20.0, "BBB": 10.0} and not r["error"] and len(s.bulk) == 1 and len(s.f.asked) == 2
+
+
+def test_yahoo_s_answer(clock, monkeypatch):
+    from backend import yahoo
+    t, asked, reply = int(time.time()), [], {}
+
+    def get(url, params, headers, timeout):
+        asked.append(params["symbols"].split(","))
+        body = {x: {"timestamp": [t - 120, t - 60, t - reply.get("age", 0)], "close": [1.5, None, 2]} for x in asked[-1] if not x.startswith("NO")}
+        return type("R", (), {"status_code": reply.get("code", 200), "json": lambda self: {**body, "EMPTY.NS": {"symbol": "EMPTY.NS"}}})()
+    monkeypatch.setattr(yahoo._http, "get", get)
+    got, trading = yahoo.minute_closes(["NONE", "M&M"] + [f"S{i}" for i in range(30)])
+    assert trading and sorted(len(a) for a in asked) == [15, 20] and len(got) == 31 and "NONE" not in got and "EMPTY" not in got
+    assert list(got["M&M"][0]) == [t - 120, t] and list(got["M&M"][1]) == [1.5, 2]
+    assert yahoo.minute_closes([]) == ({}, True)
+    reply["age"] = 900
+    with pytest.raises(RuntimeError, match="delayed"):
+        yahoo.minute_closes(["AAA"])
+    clock.to(NOW.replace(hour=20))    # closed: the last candle is hours old
+    assert yahoo.minute_closes(["AAA"])[0] and not yahoo.minute_closes(["AAA"])[1]
+    reply["code"] = 429
+    with pytest.raises(RuntimeError, match="429"):
+        yahoo.minute_closes(["AAA"])
 
 
 def test_files_still_loading(s):

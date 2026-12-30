@@ -1105,24 +1105,66 @@ def test_movers_sorted(p):
 
 def test_movers_in_months(p):
     p.tab("movers"), p.click("#mv-direction", "Either way"), p.set("#mv-pct", "0"), p.click("#mv-unit", "months")
-    assert p.js("T.all('#mv-minute-presets button').map(b=>b.innerText)") == list("123456")
+    assert p.js("T.all('#mv-minute-presets button').map(b=>b.innerText)") == ["1", "2", "3", "6", "9", "12"]
     p.click("#mv-minute-presets", "6")
     p.until(lambda: p.text("#mv-table th:nth-child(3)"), "Close 6 months ago")
     p.until("T.all('#mv-table tr.click').length", lambda n: n > 20, 25)
     assert "since the close 6 months ago" in p.text("#mv-status") and p.js("document.querySelector('#mv-table tr.click td:nth-child(3)').title") == "Close on 2026-06-26"
-    p.set("#mv-minutes", "7"), p.until(lambda: p.text("#mv-status"), "Months must be 1–6; percent 0 or more.")
+    p.set("#mv-minutes", "13"), p.until(lambda: p.text("#mv-status"), "Months must be 1–12; percent 0 or more.")
     p.open(fresh=False), p.tab("movers")
     assert p.js("[document.querySelector('#mv-unit .on').innerText,document.getElementById('mv-minutes').value]") == ["months", "6"]
 
 
+def interval(p, iv):
+    p.js("document.querySelector('.pick-btn').click()"), p.js("T.all('.pick-row button').find(b=>b.innerText===%s).click()", iv)
+
+
 def test_a_candle_a_month(p):
-    p.tab("chart"), p.idle(), p.click("#chart-intervals", "1mo")
+    p.tab("chart"), p.idle(), interval(p, "1mo")
     times = "(window.__series[0].data||[]).map(b=>new Date(b.time*1000).toISOString().slice(0,10))"
     t = p.until(times, lambda t: len(t) > 60 and all(x.endswith("-01") for x in t))
     assert t[-1] == "2026-12-01" and t[-2] == "2026-11-01"
     p.server.get("/test/price", name="NIFTY", p=26400)  # this month's candle, not a new one
     p.until("window.__series[0].data.at(-1).close", 26400)
     assert p.js(times) == t
+
+
+def test_the_chart_s_intervals(p):
+    p.tab("chart"), p.idle()
+    assert p.text(".pick-btn") == "5m ▾" and p.js("document.querySelector('.pick-btn').offsetWidth") < 80
+    p.click("#view-chart", "5m ▾")
+    assert p.js("T.all('.pick-row').map(r=>[...r.children].map(b=>b.innerText).join(' '))") == ["1m 2m 3m 4m 5m 10m 15m 30m 45m 75m 125m", "1h 2h 3h 4h", "1D 1W 1mo"]
+    assert p.js("T.all('.pick-row .on').map(b=>b.title)") == ["5 minutes"]
+    p.key("Escape")
+    assert not p.js("T.all('.pick-row').length")
+    times = "(window.__series[0].data||[]).slice(-40).map(b=>new Date(b.time*1000).toISOString().slice(11,16))"
+    interval(p, "75m")
+    assert p.text(".pick-btn") == "75m ▾" and not p.js("T.all('.pick-row').length")
+    p.until(times, lambda t: len(t) == 40 and set(t) == {"09:15", "10:30", "11:45", "13:00", "14:15"})
+    n = p.js("window.__series[0].data.length")
+    p.server.get("/test/price", name="NIFTY", p=26400)       # 11:00: the candle of 10:30, not a new one
+    p.until("window.__series[0].data.at(-1).close", 26400)
+    assert p.js("window.__series[0].data.length") == n and p.js(times)[-1] == "10:30"
+
+
+def test_a_shut_market_draws_no_candle(p):
+    """The last price arrives at any hour, stamped with that hour."""
+    p.tab("chart"), p.idle(), interval(p, "1h")
+    n = p.until("(window.__series[0].data||[]).length", lambda n: n > 20)
+    tick = """(async()=>{const {Feed}=await import('/js/api.js'),t=[...Feed.ticks.values()].find(t=>Math.abs(t.ltp-26150)<200);
+      Feed.ws.onmessage({data:JSON.stringify({type:'ticks',data:[{...t,ltp:%s,ts:Date.parse(%s)/1000}]})});return window.__series[0].data.length})()"""
+    for at in ("2027-01-02T11:00+05:30", "2026-12-28T20:00+05:30", "2026-12-29T09:08+05:30"):    # a Saturday, an evening, the pre-open
+        assert p.js(tick, 26155, at) == n, at
+    assert "26,155.00" in p.text("#chart-ltp")
+    assert p.js(tick, 26155, "2026-12-29T09:16+05:30") == n + 1
+
+
+def test_a_commodity_s_candles_start_at_nine(p):
+    p.tab("chart"), p.idle(), interval(p, "2h")
+    p.js("(async()=>{const m=await import('/js/chart.js'),r=await (await fetch('/api/search?q=GOLD&limit=25&options=true')).json();window.__inst=r.find(i=>i.exchange==='MCX'&&i.kind==='FUT');m.showInstrument(window.__inst)})()")
+    p.until("window.__inst&&document.getElementById('chart-title').textContent.includes('GOLD')")
+    times = "(window.__series[0].data||[]).slice(-30).map(b=>new Date(b.time*1000).toISOString().slice(11,16))"
+    p.until(times, lambda t: len(t) == 30 and set(t) <= {"09:00", "11:00", "13:00", "15:00", "17:00", "19:00", "21:00", "23:00"})
 
 
 def test_a_click_opens_the_chart(p):

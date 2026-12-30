@@ -7,12 +7,15 @@ shown at an old price.
 
 The price then is used only if it is from the time asked:
 - minutes: the server's own samples, one every SCAN_INTERVAL seconds for SCAN_MAX_MINUTES and one a minute for a day
-  (saved to disk, so a restart keeps them). Where they have a gap (server off, asleep), the close of the provider's
-  1-minute candle ending at that time, fetched in the background.
-- days, months: NSE's daily price files (dayfiles.py) where they can be trusted, else the provider's daily candles, fetched
+  (saved to disk, so a restart keeps them). Where they have a gap (server off, asleep), the close of the 1-minute
+  candle ending at that time, fetched in the background: NSE stocks many at once from Yahoo (yahoo.py) where its
+  latest price is the live one, everything else from the provider, one call each.
+- days, months: NSE's daily files (dayfiles.py) where they can be trusted, else the provider's daily candles, fetched
   in the background (paced with the other history fetchers: Kite allows about 3 calls a second) and saved to disk.
   They are refetched once a session has closed since, or when they disagree with the live previous close; an NSE
   stock's stay good for as long as NSE's files show nothing that would have changed them (DailyCloses.kept).
+  An MCX contract younger than that is compared with the contract that was the near one then.
+The list asked for last is fetched first, and the MCX contracts' history is fetched ahead, so they needn't wait.
 """
 from __future__ import annotations
 
@@ -28,9 +31,9 @@ from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
-from . import watchlists
+from . import watchlists, yahoo
 from .config import DATA_DIR
-from .dayfiles import GAP, HISTORY_DAYS, DayFiles
+from .dayfiles import GAP, HISTORY_DAYS, ODD, DayFiles
 from .files import write_json
 from .greeks import IST
 
@@ -45,17 +48,25 @@ UNIVERSES = {
 NAN = float("nan")
 ALWAYS = ("fno", "mcx", "watchlists")   # sampled from server start
 ON_DEMAND_TTL = 30 * 60                   # "nse" (~2,500 stocks on Kite) is sampled only while someone uses it
-MAX_DAYS = 120                            # sessions back a days scan can look
-MAX_MONTHS = 6                            # calendar months back a months scan can look
+MAX_DAYS = 250                            # sessions back a days scan can look
+MAX_MONTHS = 12                           # calendar months back a months scan can look
 MAX_MINUTES = 24 * 60                     # how far back a minutes scan can look (beyond the samples: 1-minute candles)
-ASKED_TTL = 20                            # 1-minute history nobody has asked for this many seconds isn't fetched
+ASKED_TTL = 20                            # history nobody has asked for this many seconds isn't fetched
+AHEAD = 0.0                               # "asked at" of what is fetched ahead: after everything asked for, never dropped
+AHEAD_RETRY = 600                         # seconds between tries of that after a failure
+MINUTES_KEPT = MAX_MINUTES * 60 + 300     # seconds of 1-minute candles kept: a scan of the longest time, and a margin
 SLOTS = MAX_MINUTES + 60                  # one-a-minute samples kept
 SLOT_AGE = 90                             # a one-a-minute sample stands for a time at most this many seconds after it
-FETCH_WEIGHT = 2                          # Movers' history calls take two turns of the shared pace: half Analytics' rate
+AHEAD_WEIGHT = 2                          # what is fetched ahead takes two turns of the shared pace: half the rate
+BULK = 400                                # stocks asked of Yahoo at a time, so that the first ones show soon
+BULK_RETRY = 300                          # seconds without it after it failed
+SAME = 0.01                               # its latest price must be this close to the live one
+QUIET = 150                               # seconds without a candle after which it must be the live one
+UNCHANGED = 0.0005
 DAILY_FILE = DATA_DIR / "daily_closes.json"
 OLD_SPAN = 62                             # calendar days in the closes saved before they said how many
 DAILY_KEEP = 30 * 86400                   # daily closes not refetched this long (no longer scanned, expired) are dropped
-DAILY_SPAN = HISTORY_DAYS + 30            # calendar days fetched: still reaching back far enough when that old
+DAILY_SPAN = HISTORY_DAYS + 35            # calendar days fetched: still reaching back far enough when that old
 
 
 def last_close(exchange: str, now: datetime) -> float:
@@ -83,9 +94,13 @@ class DailyCloses:
         self._get_data = get_data
         self.path = path
         self._cv = threading.Condition()
-        self._want: dict[int, None] = {}          # tokens to fetch, in order asked
-        self.closes: dict[int, dict] = {}         # token -> {"on": ISO date fetched, "bars": [[date, close], ...]}
+        self._want: dict[int, float] = {}         # tokens to fetch -> when last asked for
+        self._busy: Optional[int] = None          # the one being fetched: not to be fetched again meanwhile
+        # token -> {"at": time fetched, "span": days back, "bars": [[ISO date, close], ...]}, and of an MCX contract
+        # "own": the date of its own first bar (those before are of the near contracts then)
+        self.closes: dict[int, dict] = {}
         self.error: Optional[str] = None
+        self._failed = 0.0
         self._unsaved = 0
         self._saving = threading.Lock()
         try:
@@ -96,24 +111,37 @@ class DailyCloses:
             log.exception("could not read %s", self.path)
         threading.Thread(target=self._run, daemon=True, name="daily-closes").start()
 
-    def get(self, tokens: list[int], after: Optional[dict[int, float]] = None, span: int = 0) -> dict[int, list]:
-        """Usable bars of each token that has them; the rest are queued for a fetch.
-        after: tokens whose bars must also have been fetched after a time. span: calendar days they must reach back."""
-        after = after or {}
+    def ahead(self, tokens: list[int]) -> None:
+        """Have these ready, but let whatever is asked for go first."""
+        if time.time() - self._failed >= AHEAD_RETRY:
+            self.get(tokens, span=HISTORY_DAYS, asked=AHEAD)
+
+    def get(self, tokens: list[int], after: Optional[dict[int, float]] = None, span: int = 0, asked: Optional[float] = None) -> dict[int, list]:
+        """Usable bars of each token that has them; the rest are queued for a fetch, for as long as they keep being
+        asked for. after: tokens whose bars must also have been fetched after a time. span: calendar days they must
+        reach back."""
+        after, asked = after or {}, time.time() if asked is None else asked
         now, store = datetime.now(IST), self._get_data().instruments
         out, missing = {}, []
         with self._cv:
             for t in tokens:
                 c = self.closes.get(t)
                 inst = store.get(t)
-                if c and inst and c.get("span", OLD_SPAN) >= span and c.get("at", 0) >= max(last_close(inst.exchange, now), after.get(t, 0)):
+                if c and inst and c.get("span", OLD_SPAN) >= span and c.get("at", 0) >= max(last_close(inst.exchange, now), after.get(t, 0)) \
+                        and ("own" in c or not _rolls(inst)):
                     out[t] = c["bars"]
-                elif t not in self._want:
+                    if c.get("part") and time.time() - c["at"] >= AHEAD_RETRY and t != self._busy and t not in self._want:
+                        missing.append(t)       # the contracts before it once more
+                elif t != self._busy and self._want.get(t, -1.0) < asked:
                     missing.append(t)
             if missing:
-                self._want.update(dict.fromkeys(missing))
+                self._want.update(dict.fromkeys(missing, asked))
                 self._cv.notify()
         return out
+
+    def rolled(self, token: int, day: Optional[str]) -> bool:
+        """Its close on this day is of an earlier contract."""
+        return bool(day) and day < (self.closes.get(token) or {}).get("own", "")
 
     def kept(self, token: int, span: int) -> Optional[dict]:
         """What was fetched for a token, however long ago, if it reaches `span` days back from today."""
@@ -135,25 +163,41 @@ class DailyCloses:
     def _run(self) -> None:
         while True:
             with self._cv:
+                self._busy = None
                 while not self._want:
                     if self._unsaved:
                         break
                     self._cv.wait()
-                tok = next(iter(self._want), None)
-                if tok is not None:
-                    del self._want[tok]
+                tok = max(self._want, key=self._want.get, default=None)
+                asked = self._want.pop(tok) if tok is not None else AHEAD
+                self._busy = tok
             if tok is None:  # the queue ran dry: keep what was fetched
                 self._save()
+                continue
+            if asked != AHEAD and time.time() - asked > ASKED_TTL:
                 continue
             data = self._get_data()
             inst = data.instruments.get(tok)
             if not inst:
                 continue
-            data.hist_wait(FETCH_WEIGHT)
+            weight = 1 if asked != AHEAD else AHEAD_WEIGHT
+            data.hist_wait(weight)
             end = datetime.now(IST)
+            start, part = end - timedelta(days=DAILY_SPAN), {}
             try:
-                rows = data.candles(inst, "1D", end - timedelta(days=DAILY_SPAN), end)
+                bars, own = _bars(data.candles(inst, "1D", start, end)), None
+                if _rolls(inst):
+                    own = bars[0][0] if bars else end.date().isoformat()
+                    if own > (start + timedelta(days=10)).date().isoformat():
+                        data.hist_wait(weight)
+                        try:
+                            old = data.candles(inst, "1D", start, datetime.combine(date.fromisoformat(own), datetime.min.time(), IST), continuous=True)
+                            bars = [b for b in _bars(old) if b[0] < own] + bars
+                        except Exception as e:  # its own are still good; asked again in a while
+                            part = {"part": True}
+                            log.warning("the contracts before %s not read: %s", inst.symbol, e)
             except Exception as e:  # not logged in, rate limited, ...: try again on the next scan
+                self._failed = time.time()
                 self.error = f"daily history unavailable from {data.name}: {e}"
                 log.warning("daily closes for %s failed: %s", inst.symbol, e)
                 with self._cv:
@@ -161,9 +205,8 @@ class DailyCloses:
                 time.sleep(3)
                 continue
             self.error = None
-            bars = [[datetime.fromtimestamp(r["time"], IST).date().isoformat(), r["close"]] for r in rows if r.get("close")]
             with self._cv:
-                self.closes[tok] = {"at": end.timestamp(), "span": DAILY_SPAN, "bars": bars}
+                self.closes[tok] = {"at": end.timestamp(), "span": DAILY_SPAN, "bars": bars, **({"own": own} if own else {}), **part}
                 self._unsaved += 1
                 save = self._unsaved >= 100
             if save:
@@ -174,16 +217,31 @@ class DailyCloses:
             return len(self._want)
 
 
-class MinuteCloses:
-    """Each instrument's 1-minute closes (bar start times, closes) reaching back to the time a scan asked for,
-    fetched in the background. Usable for a time T while they were fetched at or after T."""
+def _rolls(inst) -> bool:
+    """A contract whose history goes on in the ones before it: MCX's list is of near-month futures, most of them
+    listed only months ago."""
+    return inst.exchange == "MCX" and inst.kind == "FUT"
 
-    def __init__(self, get_data: Callable) -> None:
+
+def _bars(rows: list[dict]) -> list[list]:
+    return [[datetime.fromtimestamp(r["time"], IST).date().isoformat(), r["close"]] for r in rows if r.get("close")]
+
+
+class MinuteCloses:
+    """Each instrument's 1-minute closes (bar start times, closes) of the last day, fetched in the background. Usable
+    for a time T while they were fetched at or after T."""
+
+    def __init__(self, get_data: Callable, live: Callable = lambda token: None) -> None:
+        """live(token): its price now, to check Yahoo's against."""
         self._get_data = get_data
+        self._live = live
         self._cv = threading.Condition()
         self._want: dict[int, tuple] = {}         # token -> (earliest time needed, when last asked for)
-        self.bars: dict[int, tuple] = {}          # token -> (fetched at, array of start times, array of closes)
+        self._busy: set[int] = set()              # being fetched: not to be fetched again meanwhile
+        self.bars: dict[int, tuple] = {}          # token -> (fetched at, start times, closes, the earliest time they do for)
         self.error: Optional[str] = None
+        self._single: dict[int, float] = {}       # stocks Yahoo had no usable answer for -> when it is asked again
+        self._bulk_next = 0.0
         threading.Thread(target=self._run, daemon=True, name="minute-closes").start()
 
     def price_at(self, tokens: list[int], when: float) -> dict[int, Optional[float]]:
@@ -197,31 +255,87 @@ class MinuteCloses:
                 if b is not None and b[3] <= when <= b[0]:  # reaches back to `when`, and was fetched after it
                     i = _last_le(b[1], when - 60)  # the bar that ended at or before `when`
                     out[tok] = float(b[2][i]) if i >= 0 else None
-                else:
+                elif tok not in self._busy:
                     w = self._want.get(tok)
                     self._want[tok] = (min(w[0], when) if w else when, now)
             if self._want:
                 self._cv.notify()
         return out
 
+    def ahead(self, tokens: list[int]) -> None:
+        """Have the last day of these ready, but let whatever is asked for go first."""
+        with self._cv:
+            for tok in tokens:   # a scan that asks meanwhile puts its own time in
+                self._want.setdefault(tok, (time.time(), AHEAD))
+            self._cv.notify()
+
     def pending(self) -> int:
         with self._cv:
             return len(self._want)
 
+    def _many(self, first: int) -> dict[int, str]:
+        """{token: symbol} of the stocks waiting that Yahoo is to be asked for; none if the first isn't one."""
+        data, now = self._get_data(), time.time()
+        if not data.daily_files or now < self._bulk_next:
+            return {}
+        out = {}
+        for tok in (first, *(t for t, (_, asked) in self._want.items() if now - asked <= ASKED_TTL)):
+            inst = data.instruments.get(tok)
+            if inst and inst.exchange == "NSE" and inst.kind == "EQ" and self._single.get(tok, 0) <= now:
+                out[tok] = inst.symbol
+            elif tok == first:
+                return {}
+            if len(out) == BULK:
+                break
+        return out
+
+    def _bulk(self, stocks: dict[int, str]) -> None:
+        """Yahoo's candles of these stocks. The ones it has no usable answer for are left to the provider."""
+        now = time.time()
+        oldest = now - MINUTES_KEPT
+        try:
+            got, trading = yahoo.minute_closes(list(stocks.values()))
+        except Exception as e:
+            log.warning("1-minute prices from Yahoo not used: %s", e)
+            self._bulk_next = now + BULK_RETRY
+            return
+        usable = {}
+        for tok, symbol in stocks.items():
+            times, closes = got.get(symbol) or ((), ())
+            ltp = self._live(tok)
+            # not traded for minutes: then its price is still that one. Otherwise Yahoo is behind
+            near = SAME if closes and (not trading or now - times[-1] <= QUIET) else UNCHANGED
+            if ltp and closes and abs(closes[-1] / ltp - 1) <= near:
+                k = max(_last_le(times, oldest - 60), 0)
+                usable[tok] = (now, times[k:], closes[k:], oldest)
+            else:
+                self._single[tok] = now + 3600
+        with self._cv:
+            self.bars.update(usable)
+
     def _run(self) -> None:
         while True:
             with self._cv:
+                self._busy = set()
                 while not self._want:
                     self._cv.wait()
-                tok = next(iter(self._want))
+                tok = max(self._want, key=lambda t: self._want[t][1])   # the first of the list asked for last
                 need, asked = self._want.pop(tok)
-            if time.time() - asked > ASKED_TTL:
+                if asked != AHEAD and time.time() - asked > ASKED_TTL:
+                    continue
+                many = self._many(tok) if asked != AHEAD else {}
+                for t in many:
+                    self._want.pop(t, None)
+                self._busy = {tok, *many}
+            if many:
+                self._bulk(many)       # what it couldn't answer is asked for again by the next scan
                 continue
             data = self._get_data()
             inst = data.instruments.get(tok)
             if not inst:
                 continue
-            data.hist_wait(FETCH_WEIGHT)
+            data.hist_wait(1 if asked != AHEAD else AHEAD_WEIGHT)
+            need = min(need, time.time() - MINUTES_KEPT)
             end = datetime.now(IST)
             start = datetime.fromtimestamp(need, IST) - timedelta(days=4)  # across a weekend and a holiday
             try:
@@ -374,7 +488,8 @@ class Scanner:
         self.log = MinuteLog()
         self.daily = DailyCloses(get_data)
         self.files = DayFiles(get_data)
-        self.minutes = MinuteCloses(get_data)
+        self.minutes = MinuteCloses(get_data, lambda t: (self.now.get(t) or (None,))[0])
+        self._ahead = False                      # MCX's last day asked for
 
     @property
     def data(self):
@@ -387,8 +502,10 @@ class Scanner:
             return store.fno_stocks()
         if name == "nse":
             # Kite's NSE list also carries bonds, G-secs, SME and BE-series lines: "XYZ-BE", "XYZ-SM", "XYZ-N1".
-            # A series is always two characters; BAJAJ-AUTO, NAM-INDIA and KLBRENG-B are plain stocks
-            return [i for i in store.equities("NSE") if len(i.symbol.rpartition("-")[2]) != 2 or "-" not in i.symbol]
+            # A series is always two characters; BAJAJ-AUTO, NAM-INDIA and KLBRENG-B are plain stocks.
+            # "GOLDBEINAV" is an ETF's indicative value: nothing that trades, and without a history
+            return [i for i in store.equities("NSE")
+                    if (len(i.symbol.rpartition("-")[2]) != 2 or "-" not in i.symbol) and not i.symbol.endswith("INAV")]
         if name == "mcx":
             return store.mcx_near_futures()
         if name == "watchlists":
@@ -440,6 +557,11 @@ class Scanner:
         data = self.data
         data.stream_prices(toks, self._on_price)
         self.files.table()                    # ready before a days scan asks
+        mcx = [i.token for i in self.universe("mcx")]
+        self.daily.ahead(mcx)
+        if not self._ahead:
+            self._ahead = True
+            self.minutes.ahead(mcx)
         asked, error = time.time(), None
         try:
             snap = data.snapshot(toks)
@@ -513,59 +635,76 @@ class Scanner:
     @staticmethod
     def _still(f, symbol: str, at: float) -> bool:
         """Closes fetched then compare fairly with today's: nothing like a split since the last session before."""
-        return f.clean_from.get(symbol, len(f.sessions)) < bisect_left(f.sessions, datetime.fromtimestamp(at, IST).date().isoformat())
+        since = max(f.changed.get(symbol, 0), f.clean_from.get(symbol, len(f.sessions)))
+        return since < bisect_left(f.sessions, datetime.fromtimestamp(at, IST).date().isoformat())
 
     def _day_refs(self, insts: list, days: int, quotes: dict, since: Optional[date] = None) -> tuple[dict, int, int]:
         """({token: (close `days` sessions back, its date)}, still loading, listed too recently).
         since: the last close on or before this day instead."""
         now = datetime.now(IST)
         cut = since.isoformat() if since else ""
-        span = (now.date() - since).days + 10 if since else days * 7 // 5 + 20
+        span = (now.date() - since).days + 10 if since else days * 3 // 2 + 10
         midnight = now.replace(hour=0, minute=0, second=0, microsecond=0).timestamp()
         nse = begun("NSE", now)
         same = lambda a, b: bool(a and b) and abs(a / b - 1) < 0.001
         out: dict[int, tuple] = {}
         f = self.files.table()
+        stock = lambda i: i.exchange == "NSE" and i.kind == "EQ"
         if f and nse:
             # a holiday: prices still compare with the session before the last one
             old = new = 0
             for i in insts:
                 c, q = f.closes.get(i.symbol), quotes.get(i.token)
-                if i.exchange == "NSE" and i.kind == "EQ" and c and q:
+                if stock(i) and c and q:
                     new += same(q[3], c[-1])
                     old += not same(q[3], c[-1]) and same(q[3], c[-2])
             nse = old <= new
-        rest, after, coming, short = [], {}, 0, 0
+        rest, after, coming, short, loading = [], {}, 0, 0, self.files.loading
         for i in insts:
             q = quotes.get(i.token)
             in_today = nse if i.exchange != "MCX" else begun("MCX", now)
             if days == 1 and not since and in_today and q and q[3]:
                 out[i.token] = (q[3], None)    # the exchange's own previous close, live
                 continue
-            c = f.closes.get(i.symbol) if f and i.exchange == "NSE" and i.kind == "EQ" else None
+            if stock(i) and loading:
+                coming += 1                    # seconds away: don't queue thousands of history calls
+                continue
+            c = f.closes.get(i.symbol) if f and stock(i) else None
             if c and q:
                 last = len(c) - (1 if in_today else 2)   # the session before the one the price is from
                 ref = bisect_right(f.sessions, cut, 0, last + 1) - 1 if since else last - days + 1
-                fits = same(q[3], c[last]) or (not in_today and same(q[3], c[-1]))
-                if fits and in_today and q[2] and q[2] < c[last] * GAP:
-                    fits = False               # maybe a bonus or split today
-                if fits and ref >= f.clean_from.get(i.symbol, len(c)) and c[ref]:
-                    out[i.token] = (c[ref], f.sessions[ref])
+                was, late = f.at(i.symbol, last), f.at(i.symbol, len(c) - 1)
+                step = f.today.get(i.symbol, 1.0) if in_today else 1.0   # a split, bonus or dividend since it last traded
+                if step is None and not q[2]:
+                    step = 1.0                 # and no trade yet today either: its price is from before that
+                base = c[was] * step if was >= 0 and step else None
+                fits = base and (same(q[3], base) or same(q[3], c[was]) or (not in_today and same(q[3], c[late])))
+                if fits and in_today and q[2] and not (GAP if f.blind else ODD) <= q[2] / base <= 1 / ODD:
+                    fits = False               # maybe a bonus or split today that isn't in the list
+                k = f.at(i.symbol, ref) if ref >= 0 else -1
+                if fits and k >= f.clean_from.get(i.symbol, len(c)):
+                    if not q[2] and abs(q[0] - c[was]) < abs(q[0] - base):
+                        step = 1.0             # no trade yet today: its price is still the one from before that
+                    out[i.token] = (c[k] * step, f.sessions[k])
                     continue
                 if fits and ref < 0 and f.older:   # its file is on its way
                     coming += 1
                     continue
-                k = self.daily.kept(i.token, span) if fits and ref >= 0 else None
+                if fits and ref >= 0 and k < 0 and not f.older:
+                    short += 1                 # it didn't trade before that
+                    continue
+                k = self.daily.kept(i.token, span) if fits and ref >= 0 and step == 1 else None
                 if k and self._still(f, i.symbol, k["at"]):
                     b = next((b for b in reversed(k["bars"]) if b[0] <= f.sessions[ref]), None)
                     short += b is None
                     if b and b[1] > 0:
                         out[i.token] = (b[1], b[0])
                     continue
+                if in_today and i.symbol in f.today and now.timestamp() > midnight + 8 * 3600:
+                    after[i.token] = midnight + 8 * 3600   # candles from before today aren't adjusted for it
             rest.append((i, in_today))
-        if rest and self.files.loading:
-            return out, len(rest) + coming, short  # seconds away: don't queue thousands of history calls
-        bars = self.daily.get([i.token for i, _ in rest], span=span)
+        bars = self.daily.get([i.token for i, _ in rest], after, span)
+        after = {}
         prior = {}
         for i, in_today in rest:
             b = bars.get(i.token)
@@ -610,7 +749,7 @@ class Scanner:
             if q:
                 quotes[i.token] = q
         meta = {"universe": universe, "universe_size": len(insts), "pct": pct, "direction": direction, "loading": 0,
-                "too_new": 0, "error": None, "live": bool(live) and sum(t in live for t in quotes) >= 0.9 * len(quotes),
+                "too_new": 0, "rolled": 0, "error": None, "live": bool(live) and sum(t in live for t in quotes) >= 0.9 * len(quotes),
                 "as_of": max((q[1] for q in quotes.values()), default=None)}
         known = [i for i in insts if i.token in quotes]
         then: dict[int, tuple] = {}
@@ -656,8 +795,10 @@ class Scanner:
         hits.sort(key=lambda h: h[0] if direction == "down" else -h[0] if direction == "up" else -abs(h[0]))
         rows = [{
             "instrument": inst.to_dict(), "ltp": round(p1, 2), "ref_price": round(p0, 2), "ref_date": day,
+            "rolled": (days > 0 or months > 0) and self.daily.rolled(inst.token, day),   # that was an earlier contract's
             "change": round(p1 - p0, 2), "change_pct": round(chg_pct, 2),
             "day_change": round(p1 - close, 2) if close else None,
             "day_change_pct": round((p1 - close) / close * 100, 2) if close else None,
         } for chg_pct, inst, p0, day, p1, close in hits[:limit]]   # only the rows shown: all of NSE can match
+        meta["rolled"] = sum(r["rolled"] for r in rows)
         return {**meta, "rows": rows, "matches": len(hits), "priced": priced}

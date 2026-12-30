@@ -377,8 +377,8 @@ class KiteProvider(Provider):
         self.hub.push_many(list(out.values()))
         return out
 
-    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime) -> list[dict]:
-        rows = self.kite.historical_data(inst.token, start, end, KITE_INTERVAL[interval], oi=inst.exchange in ("NFO", "BFO", "MCX"))
+    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime, continuous: bool = False) -> list[dict]:
+        rows = self.kite.historical_data(inst.token, start, end, KITE_INTERVAL[interval], continuous=continuous, oi=inst.exchange in ("NFO", "BFO", "MCX"))
         return [{"time": int(r["date"].timestamp()), "open": r["open"], "high": r["high"], "low": r["low"],
                  "close": r["close"], "volume": r.get("volume", 0), **({"oi": r["oi"]} if "oi" in r else {})} for r in rows]
 

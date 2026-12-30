@@ -81,5 +81,25 @@ export function showButton(key, opts, onChange, label = "Show") {
   return btn;
 }
 
+// a button naming what is picked, opening a menu to pick another. groups: {heading: [[value, name], ...]}
+export function pickButton(key, groups, cur, title, onPick) {
+  const btn = el("button", { class: "btn small pick-btn", title, "aria-haspopup": "true" });
+  const paint = () => btn.replaceChildren(el("b", {}, cur), " ▾");
+  btn.addEventListener("mousedown", (e) => e.stopPropagation());
+  btn.addEventListener("click", (e) => {
+    e.stopPropagation();
+    const again = open?.dataset.key === `pick-${key}`;
+    close();
+    if (again) return;
+    popup(btn, `pick-${key}`, ...Object.entries(groups).flatMap(([heading, list]) => [
+      el("div", { class: "pick-head" }, heading),
+      el("div", { class: "pick-row" }, ...list.map(([v, name]) => el("button", { class: v === cur ? "on" : "", title: name,
+        onclick: () => { close(); btn.focus(); if (v !== cur) { cur = v; paint(); onPick(v); } } }, v))),
+    ]));
+  });
+  paint();
+  return btn;
+}
+
 // signed rupee / point change: +12.30
 export const signedPx = (v, px) => (v == null ? "-" : `${v > 0 ? "+" : ""}${px(v)}`);

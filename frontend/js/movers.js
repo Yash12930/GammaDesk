@@ -26,11 +26,11 @@ let lastData = null;
 const KEY = "movers-settings";
 const remembered = () => { try { return JSON.parse(localStorage.getItem(KEY)); } catch { return null; } };  // a bad value: as at first
 const S = Object.assign({ universe: "fno", minutes: 5, hours: 3, days: 5, months: 1, unit: "min", pct: 2, direction: "up", auto: true, sort: null }, remembered());
-const REFRESH_MS = 2000;
-const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20, 30, 60], months: [1, 2, 3, 4, 5, 6] };
+const REFRESH_MS = 1000;
+const PRESETS = { open: [], min: [1, 3, 5, 15, 30, 60], hours: [1, 2, 3, 4, 6], days: [1, 2, 3, 5, 10, 20, 60, 120, 250], months: [1, 2, 3, 6, 9, 12] };
 const FIELD = { min: "minutes", hours: "hours", days: "days", months: "months" };  // "open" has no number
 const UNIT_NAME = { min: "Minutes", hours: "Hours", days: "Days", months: "Months" };
-let busy = false, active = false, maxMinutes = 1440, maxDays = 120, maxMonths = 6;
+let busy = false, active = false, maxMinutes = 1440, maxDays = 250, maxMonths = 12;
 const unitMax = () => (S.unit === "months" ? maxMonths : S.unit === "days" ? maxDays : S.unit === "hours" ? maxMinutes / 60 : maxMinutes);
 const hm = (m) => (m >= 60 && m % 60 === 0 ? `${m / 60} h` : m > 60 ? `${Math.floor(m / 60)} h ${Math.round(m % 60)} min` : `${m} min`);
 let cells = new Map();   // token -> {ltp, change, change_pct, day_change, day_change_pct, ref}
@@ -158,6 +158,11 @@ async function refresh() {
   }
 }
 
+function paintRef(cell, r) {
+  cell.textContent = px(r.ref_price) + (r.rolled ? " *" : "");
+  cell.title = r.ref_date ? `Close on ${r.ref_date}${r.rolled ? " of the near-month contract then" : ""}` : "";
+}
+
 // the change cells of one row: rupees or %
 function paintCells(c, v) {
   for (const k of ["change", "change_pct", "day_change", "day_change_pct"]) {
@@ -178,6 +183,7 @@ function render(d) {
   if (days && d.loading) { warn = true; parts.push(`loading daily history: ${d.universe_size - d.loading} of ${d.universe_size}`); }
   if (!days && d.loading) { warn = true; parts.push(`loading 1-minute history: ${d.priced} of ${d.priced + d.loading}`); }
   if (days && d.too_new) parts.push(`${d.too_new} listed too recently`);
+  if (d.rolled) parts.push(`${d.rolled} compared with an earlier contract (marked *)`);
   if (!S.auto) { warn = true; parts.push("auto-refresh is off: the list isn't updating"); }
   if (d.error) { warn = true; parts.push(d.error); }
   setStatus(parts.join(" · "), warn);
@@ -195,7 +201,7 @@ function render(d) {
       c.ref = r.ref_price;
       c.row = r;
       c.ltp.textContent = px(r.ltp);
-      if (c.refCell) c.refCell.textContent = px(r.ref_price);
+      if (c.refCell) paintRef(c.refCell, r);
       paintCells(c, r);
     }
     return;
@@ -214,7 +220,7 @@ function render(d) {
     const ltp = el("td", { class: "num" }, px(r.ltp));
     const c = { ltp, ref: r.ref_price, row: r };
     for (const [k] of opt) if (k !== "ref") c[k] = el("td", { class: "num" });
-    if (shown.ref) c.refCell = el("td", { class: "num", title: r.ref_date ? `Close on ${r.ref_date}` : "" }, px(r.ref_price));
+    if (shown.ref) paintRef(c.refCell = el("td", { class: "num" }), r);
     paintCells(c, r);
     cells.set(i.token, c);
     tokens.push(i.token);

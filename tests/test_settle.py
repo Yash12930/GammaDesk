@@ -204,3 +204,29 @@ def test_months(w, client, monkeypatch):
     assert [dt.datetime.fromtimestamp(x["time"], IST).month for x in get()] == [10, 11, 12] and len(calls) == 1
     first[0] = D("2027-01-01")
     assert get() == [] and client.get("/api/pair?a=TCS|EQ&b=INFY|EQ&interval=1mo").status_code == 400
+
+
+def test_candles_of_any_length(w, client, monkeypatch):
+    """The Chart tab's: what the broker has no candles of is joined from shorter ones, from the session's open."""
+    calls = []
+
+    def rows(inst, iv, start, end):
+        calls.append((iv, (end - start).days))
+        first = 9 if inst.exchange == "MCX" else 9.25
+        t0 = dt.datetime(2026, 12, 24, tzinfo=IST).timestamp() + first * 3600
+        step = {"1m": 60, "3m": 180, "5m": 300, "10m": 600, "15m": 900, "30m": 1800, "1h": 3600}[iv]
+        return [{"time": int(t0 + k * step), "open": k, "high": k + 5, "low": k - 5, "close": k + 1, "volume": 10} for k in range(int(6.25 * 3600 // step))]
+    monkeypatch.setattr(w.feed, "candles", rows)
+    nifty, gold = w.nifty().token, next(i for i in w.feed.instruments.by_token.values() if i.exchange == "MCX" and i.kind == "FUT").token
+    get = lambda iv, tok=nifty: client.get(f"/api/candles?token={tok}&interval={iv}")
+    at = lambda r: [dt.datetime.fromtimestamp(x["time"], IST).strftime("%H:%M") for x in r.json()["candles"]]
+    assert at(get("2h")) == ["09:15", "11:15", "13:15"] and at(get("3h", gold)) == ["09:00", "12:00", "15:00"][:len(at(get("3h", gold)))]
+    assert at(get("125m")) == ["09:15", "11:20", "13:25"] and at(get("75m"))[:2] == ["09:15", "10:30"] and at(get("4m"))[1] == "09:19"
+    two = get("2m").json()["candles"][1]
+    assert (two["open"], two["high"], two["low"], two["close"], two["volume"]) == (2, 8, -3, 4, 20)
+    calls.clear()
+    limit = {"1m": 60, "3m": 100, "5m": 100, "10m": 100, "15m": 200, "30m": 200, "1h": 400}    # days Kite gives in one request
+    for iv in ("1m", "2m", "3m", "4m", "5m", "10m", "15m", "30m", "45m", "75m", "125m", "1h", "2h", "3h", "4h"):
+        assert get(iv).status_code == 200, iv
+    assert len(calls) == 15 and all(n <= limit[iv] for iv, n in calls)
+    assert get("7m").status_code == 400 == client.get("/api/pair?a=TCS|EQ&b=INFY|EQ&interval=2h").status_code

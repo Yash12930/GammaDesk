@@ -129,15 +129,26 @@ def nse(day, rows, dated=None, pad=1000):
 
 @pytest.fixture
 def files(w, monkeypatch, tmp_path):
-    """DayFiles on a fake NSE: web[date] = the zip, or an HTTP code."""
-    web, asked = {}, []
+    """DayFiles on a fake NSE: web[date] = the price file's zip, acts[date] = the corporate actions' (or an HTTP code)."""
+    web, asked, acts, parts = {}, [], {}, []
 
     def get(url, headers, timeout):
+        reply = lambda code, body=b"": type("R", (), {"status_code": code, "content": body})()
+        if "/pr/" in url:
+            day = next(d for d in DAYS + [NOW.date()] if f"PR{d:%d%m%y}" in url)
+            x = acts.get(day, 404)
+            if isinstance(x, int):
+                return reply(x)
+            if acts.get("whole"):
+                return reply(200, x)
+            a, b = headers["Range"].removeprefix("bytes=").split("-")
+            parts.append(headers["Range"])
+            return reply(206, x[-int(b):] if not a else x[int(a):int(b) + 1])
         day = next(d for d in DAYS + [NOW.date()] if f"{d:%Y%m%d}" in url)
         asked.append(day)
         x = web.get(day, 404)
-        return type("R", (), {"status_code": x if isinstance(x, int) else 200, "content": x})()
-    monkeypatch.setattr(dayfiles.requests, "get", get)
+        return reply(x if isinstance(x, int) else 200, x)
+    monkeypatch.setattr(dayfiles._http, "get", get)
     monkeypatch.setattr(w.feed, "daily_files", True, raising=False)
     stamp = lambda d: int(dt.datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST).timestamp())
     monkeypatch.setattr(w.feed, "candles", lambda *a: [{"time": stamp(d), "close": 1} for d in DAYS + [NOW.date()]])
@@ -149,7 +160,7 @@ def files(w, monkeypatch, tmp_path):
                 super()._build()
     monkeypatch.setattr(dayfiles, "DayFiles", Files)
     f = Files(lambda: w.feed, tmp_path / "nse")
-    f.web, f.asked_days = web, asked
+    f.web, f.asked_days, f.acts, f.parts = web, asked, acts, parts
     yield f
     over.append(True)
 
@@ -161,9 +172,9 @@ def test_the_table(files):
     assert files.table() is None and files.loading and real_wait(lambda: files.table())
     t = files.table()
     assert t.sessions == ["2026-12-22", "2026-12-23", "2026-12-24"] and not files.loading and files.error is None
-    assert t.closes["AAA"] == [10, 11, 12] and t.clean_from["AAA"] == 0
+    assert list(t.closes["AAA"]) == [10, 11, 12] and t.clean_from["AAA"] == 0 and t.blind == tuple(t.sessions)
     assert t.clean_from["BBB"] == 1 and t.clean_from["CCC"] == 1      # opened at half; another ISIN
-    assert t.closes["DDD"] == [10, None, 10] and t.clean_from["DDD"] == 2 and "ZZZ" not in t.closes and "EEE" not in t.closes
+    assert list(t.closes["DDD"]) == [10, 0, 10] and t.clean_from["DDD"] == 2 and "ZZZ" not in t.closes and "EEE" not in t.closes
 
 
 def test_kept_on_disk_and_old_ones_removed(files, w):
@@ -188,7 +199,7 @@ def test_a_file_that_is_not_right_means_none_are_used(files, last, why):
 
 
 def test_the_older_sessions_follow(files, monkeypatch):
-    monkeypatch.setattr(dayfiles, "FIRST", 2)
+    monkeypatch.setattr(dayfiles, "STAGES", (2,))
     files.web.update({d: nse(d, [("AAA", "EQ", 9, 10, "I1")]) for d in DAYS[1:]})
     files.table()
     assert real_wait(lambda: files.error) and "2026-12-22" in files.error  # the oldest isn't to be had
@@ -197,17 +208,97 @@ def test_the_older_sessions_follow(files, monkeypatch):
     assert real_wait(lambda: not files.table().older or _sleep(0.001))  # given up, after a few tries: asked of the broker from then on
     files.web[DAYS[0]] = nse(DAYS[0], [("AAA", "EQ", 9, 10, "I1")])
     assert real_wait(lambda: len(files.table().sessions) == 3 or _sleep(0.001))  # tried again later
-    assert files.table().closes["AAA"] == [10, 10, 10] and files.asked_days.count(DAYS[1]) == 1
+    assert list(files.table().closes["AAA"]) == [10, 10, 10] and files.asked_days.count(DAYS[1]) == 1
 
 
 def test_usable_before_the_older_ones_are_there(files, monkeypatch):
-    monkeypatch.setattr(dayfiles, "FIRST", 2)
+    monkeypatch.setattr(dayfiles, "STAGES", (2,))
     files.web.update({d: nse(d, []) for d in DAYS})
     seen, load = [], files._load
     monkeypatch.setattr(files, "_load", lambda d: (seen.append(files._table) if d == DAYS[0] and not seen else None) or load(d))
     files.table()
     assert real_wait(lambda: files.table() and len(files.table().sessions) == 3)
     assert seen[0].older and len(seen[0].sessions) == 2
+
+
+def actions(rows, name="bc24122026.csv"):
+    """PRddmmyy.zip: a big file, then the list."""
+    b = io.BytesIO()
+    with zipfile.ZipFile(b, "w", zipfile.ZIP_DEFLATED) as z:
+        z.writestr("an24122026.txt", "\n".join(str(i * 7919) for i in range(20000)))
+        z.writestr(name, "\n".join(["SERIES,SYMBOL,SECURITY,RECORD_DT,BC_STRT_DT,BC_END_DT,EX_DT,ND_STRT_DT,ND_END_DT,PURPOSE"]
+                                    + [f"{ser},{s},{s} Ltd,{ex},,,{ex},,,{why}" for ser, s, ex, why in rows]))
+    return b.getvalue()
+
+
+@pytest.mark.parametrize("purpose,close,want", [
+    ("BONUS 1:1", 100, 0.5), ("BONUS 1:4", 100, 0.8), ("FVSPLT FRM RS 10 TO RE 1", 100, 0.1), ("FV SPLT FRM RS 10 TO 2", 100, 0.2),
+    ("DIV - RS 2 PER SH", 100, 0.98), ("DIV - RS 1.99 PER SH", 100, 1), ("INTDIV-RS11/SPLDIV-RS46", 1000, 0.943), ("INTDIV - RS. 1.50 PER SH", 10, 0.85),
+    ("DIVIDEND RS 7.50 PER SH", 100, 0.925), ("INTDVSPDVRS 7.50 & 86.50", 940, 0.9), ("BUY BACK", 100, 1),
+    ("DIV - RS 60 PER SH", 100, None), ("DIV - RS PER SH", 100, None), ("RIGHTS 3:10 @PRM RS 50/-", 100, None), ("RGHTS 2:21 @PRM RS 748/-", 100, None),
+    ("DEMERGER", 100, None), ("SCH AGMT-BONUS NCRPS 4:1", 100, None), ("CAPITAL REDUCTION", 100, None), ("REDEMPTION", 100, None), ("SOMETHING NEW 1:1", 100, None)])
+def test_what_a_corporate_action_does_to_older_prices(purpose, close, want):
+    f = dayfiles.factor(purpose, close)
+    assert f == want if want is None else abs(f - want) < 1e-9
+
+
+def test_prices_are_adjusted_by_nse_s_list(files):
+    a, b, c = DAYS
+    files.web.update({
+        a: nse(a, [("SPLIT", "EQ", 100, 100, "I1"), ("BOTH", "EQ", 100, 100, "I2"), ("DIVI", "EQ", 100, 100, "I3"), ("RIGHT", "EQ", 100, 100, "I4"), ("CRASH", "EQ", 100, 100, "I5"),
+                   ("ODD", "EQ", 100, 100, "I6"), ("OLD", "EQ", 40, 40, "I7"), ("SLEEPY", "EQ", 100, 100, "I8"), ("ISIN", "EQ", 100, 100, "I9"), ("LATE", "EQ", 100, 100, "Ia"), ("ASLEEP", "EQ", 100, 100, "Ib")]),
+        b: nse(b, [("ASLEEP", "EQ", 100, 100, "Ib"), ("SPLIT", "EQ", 21, 20, "J1"), ("BOTH", "EQ", 10, 11, "J2"), ("DIVI", "EQ", 97, 98, "I3"), ("RIGHT", "EQ", 95, 95, "I4"), ("CRASH", "EQ", 80, 80, "I5"),
+                   ("ODD", "EQ", 100, 100, "I6"), ("NEWNAME", "EQ", 41, 42, "I7"), ("ISIN", "EQ", 100, 100, "J9"), ("LATE", "EQ", 100, 100, "Ia")]),
+        c: nse(c, [("SPLIT", "EQ", 20, 22, "J1"), ("BOTH", "EQ", 11, 12, "J2"), ("DIVI", "EQ", 98, 99, "I3"), ("RIGHT", "EQ", 95, 96, "I4"), ("CRASH", "EQ", 80, 81, "I5"),
+                   ("ODD", "EQ", 20, 21, "I6"), ("NEWNAME", "EQ", 21, 22, "I7"), ("SLEEPY", "EQ", 52, 50, "I8"), ("ISIN", "EQ", 99, 98, "J9"), ("LATE", "EQ", 100, 100, "Ia")])})
+    B, C, now = b.isoformat(), c.isoformat(), NOW.date().isoformat()
+    files.acts.update({
+        a: actions([("EQ", "LATE", B, "BONUS 1:1")]),   # put off: the list of the day itself no longer has it
+        b: actions([("EQ", "SPLIT", B, "FVSPLT FRM RS 10 TO RS 2"), ("EQ", "BOTH", B, "BONUS 1:1"), ("EQ", "BOTH", B, "FVSPLT FRM RS 10 TO RS 2"), ("N1", "CRASH", B, "BONUS 1:1"),
+                    ("EQ", "DIVI", B, "DIV - RS 3 PER SH"), ("BE", "DIVI", B, "DIV - RS 3 PER SH"), ("EQ", "RIGHT", B, "RIGHTS 1:4 @PRM RS 50/-"), ("EQ", "SLEEPY", B, "BONUS 1:1")]),
+        c: actions([("EQ", "NEWNAME", C, "BONUS 1:1"), ("EQ", "ASLEEP", C, "DIV - RS 8 PER SH"), ("EQ", "SPLIT", now, "BONUS 1:1"), ("EQ", "DIVI", now, "DIV - RS 1 PER SH"), ("EQ", "RIGHT", now, "DEMERGER"), ("EQ", "ODD", "2027-01-05", "BONUS 1:1")])})
+    files.table()
+    assert real_wait(lambda: files.table())
+    t = files.table()
+    closes = lambda s: [round(x, 4) for x in t.closes[s]]
+    assert t.blind == () and closes("SPLIT") == [20, 20, 22] and closes("BOTH") == [10, 11, 12] and closes("DIVI") == [97, 98, 99]
+    assert closes("CRASH") == [100, 80, 81] and closes("LATE") == [100, 100, 100]  # a fall without an action behind it is a fall
+    assert closes("NEWNAME") == [20, 21, 22] and closes("SLEEPY") == [50, 0, 50] and t.at("SLEEPY", 1) == 0
+    assert {s: t.clean_from[s] for s in ("SPLIT", "BOTH", "DIVI", "CRASH", "NEWNAME", "SLEEPY", "LATE")} == dict.fromkeys(("SPLIT", "BOTH", "DIVI", "CRASH", "NEWNAME", "SLEEPY", "LATE"), 0)
+    assert (t.clean_from["RIGHT"], t.clean_from["ISIN"], t.clean_from["ODD"]) == (1, 1, 2)
+    assert (t.changed["SPLIT"], t.changed["NEWNAME"], t.changed["CRASH"]) == (1, 2, 0)
+    assert t.today == {"SPLIT": 0.5, "RIGHT": None, "ASLEEP": 0.92}    # ASLEEP hasn't traded since its dividend
+    assert closes("ASLEEP") == [100, 100, 0]
+    assert all(x.startswith("bytes=") for x in files.parts) and len(files.parts) == 6
+
+
+def test_a_list_that_comes_later(files, w):
+    a, b, c = DAYS
+    files.web.update({d: nse(d, [("AAA", "EQ", o, o, i)]) for d, o, i in ((a, 100, "I1"), (b, 50, "J1"), (c, 50, "J1"))})
+    files.acts.update({a: actions([("EQ", "X", "2027-01-01", "BUY BACK")]), b: 404, c: b"<html>"})
+    files.table()
+    assert real_wait(lambda: files.table())
+    assert files.table().blind == (b.isoformat(), c.isoformat()) and files.table().clean_from["AAA"] == 1 and files.error is None
+    files.acts.update({b: actions([("EQ", "AAA", b.isoformat(), "BONUS 1:1")]), c: actions([("EQ", "AAA", b.isoformat(), "BONUS 1:1")]), "whole": True})  # a server that knows no parts
+    files._next = 0
+    assert real_wait(lambda: files.table().blind == ())
+    assert list(files.table().closes["AAA"]) == [50, 50, 50] and files.table().clean_from["AAA"] == 0
+    (files.folder / "20261223.actions.json").write_text("[bad")
+    assert files._actions(b) is None and not (files.folder / "20261223.actions.json").exists()
+
+
+def test_nse_turning_requests_away_is_respected(files, monkeypatch):
+    monkeypatch.setattr(dayfiles, "STAGES", (2,))
+    files.web.update({d: nse(d, [("AAA", "EQ", 9, 10, "I1")]) for d in DAYS[1:]})
+    files.web[DAYS[0]] = 403
+    files.acts.update({d: actions([("EQ", "X", "2027-01-01", "BUY BACK")]) for d in DAYS})
+    files.table()
+    assert real_wait(lambda: files.error) and "refusing" in files.error
+    assert len(files.table().sessions) == 2 and files.table().older and files.table().blind == ()
+    n = len(files.asked_days) + len(files.parts)
+    with pytest.raises(dayfiles.Refused):
+        files._get("https://nsearchives.nseindia.com/x")
+    assert len(files.asked_days) + len(files.parts) == n     # nothing was sent
 
 
 def test_no_calendar(files, w, monkeypatch):

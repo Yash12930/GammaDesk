@@ -82,12 +82,12 @@ def _mcx_expiries(today: date, n: int) -> list[tuple[date, date]]:
 
 
 def _bar_times(inst: Instrument, start: datetime, end: datetime, step: timedelta, daily: bool) -> list[datetime]:
-    """Bar open times over weekday market sessions (09:15 to trading_close; MCX the same as F&O) between start and end."""
+    """Bar open times over weekday market sessions (09:15 to trading_close; MCX from 09:00 to when F&O ends) between start and end."""
     out: list[datetime] = []
     d = start.date()
     while d <= end.date():
         if d.weekday() < 5:
-            t = datetime(d.year, d.month, d.day, 9, 15, tzinfo=IST)
+            t = datetime(d.year, d.month, d.day, 9, 0 if inst.exchange == "MCX" else 15, tzinfo=IST)
             if daily:
                 out.append(t)
             else:
@@ -307,7 +307,7 @@ class MockProvider(Provider):
         self.hub.push_many(list(out.values()))
         return out
 
-    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime) -> list[dict]:
+    def candles(self, inst: Instrument, interval: str, start: datetime, end: datetime, continuous: bool = False) -> list[dict]:
         step = {"1m": timedelta(minutes=1), "3m": timedelta(minutes=3), "5m": timedelta(minutes=5),
                 "10m": timedelta(minutes=10), "15m": timedelta(minutes=15), "30m": timedelta(minutes=30),
                 "1h": timedelta(hours=1), "1D": timedelta(days=1)}[interval]

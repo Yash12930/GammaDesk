@@ -33,6 +33,7 @@ from .providers import Provider, ProviderError, make_provider
 from .algos import AlgoEngine, AlgoError, clean_atm, live_expiries
 from .scanner import MAX_DAYS, MAX_MINUTES, MAX_MONTHS, UNIVERSES, Scanner
 from .settle import Settlements
+from .expr import bars
 from .expr.evaluator import Evaluator
 from .expr.functions import reference as function_reference
 
@@ -275,6 +276,8 @@ def quotes(tokens: str):
 
 
 CANDLE_LOOKBACK = {"1m": 4, "5m": 20, "15m": 50, "1h": 150, "1D": 900, "1W": 1990}  # days; Kite gives at most 2000 of daily
+# the Chart tab's other intervals, joined from the broker's where it has none of that length (expr/bars.py), each within one request
+CHART_LOOKBACK = {"2m": 8, "3m": 12, "4m": 16, "10m": 40, "30m": 100, "45m": 150, "75m": 180, "125m": 90, "2h": 300, "3h": 365, "4h": 365}
 
 
 MONTHLY_CALLS = 2  # of 2000 days each: eleven years of months
@@ -324,13 +327,17 @@ def _daily_long(inst, end: datetime) -> list[dict]:
 @app.get("/api/candles")
 def candles(token: int, interval: str = "5m"):
     _require_ready()
-    if interval not in (*CANDLE_LOOKBACK, "1mo"):
-        raise HTTPException(400, f"interval must be one of {[*CANDLE_LOOKBACK, '1mo']}")
+    known = {**CANDLE_LOOKBACK, **CHART_LOOKBACK, "1mo": 0}
+    if interval not in known:
+        raise HTTPException(400, f"interval must be one of {list(known)}")
     inst = _inst(token)
     end = datetime.now().astimezone()
     try:
-        start = end - timedelta(days=CANDLE_LOOKBACK.get(interval, 0))
-        if interval == "1mo":
+        start = end - timedelta(days=known[interval])
+        if interval in CHART_LOOKBACK:
+            iv = bars.parse(interval)
+            rows = bars.join(data.candles(inst, iv.base, start.replace(hour=0, minute=0, second=0, microsecond=0), end), iv, inst.exchange)
+        elif interval == "1mo":
             rows = _monthly(_daily_long(inst, end))
         elif interval == "1W":
             start -= timedelta(days=start.weekday())  # a whole first week

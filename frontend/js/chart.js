@@ -6,9 +6,17 @@ import { css, onTheme, alpha } from "./theme.js";
 import { openChain } from "./chain.js";
 import { showPanel } from "./layout.js";
 import { typing } from "./typing.js";
+import { pickButton } from "./show.js";
 
 export const IST = 19800; // seconds; lightweight-charts renders UTC, so shift times to show IST
-export const STEP = { "1m": 60, "5m": 300, "15m": 900, "1h": 3600, "1D": 86400, "1W": 604800 };
+const minutes = (/** @type {number[]} */ ...n) => n.map((k) => [`${k}m`, `${k} minute${k > 1 ? "s" : ""}`]);
+const INTERVALS = {
+  Minutes: minutes(1, 2, 3, 4, 5, 10, 15, 30, 45, 75, 125),
+  Hours: [["1h", "1 hour"], ["2h", "2 hours"], ["3h", "3 hours"], ["4h", "4 hours"]],
+  "Days and longer": [["1D", "1 day"], ["1W", "1 week"], ["1mo", "1 month"]],
+};
+// seconds of each interval that has a fixed length
+export const STEP = { ...Object.fromEntries([...INTERVALS.Minutes, ...INTERVALS.Hours].map(([iv]) => [iv, parseInt(iv) * (iv.endsWith("h") ? 3600 : 60)])), "1D": 86400, "1W": 604800 };
 const SESSION_OPEN = 9 * 3600 + 15 * 60;
 let UP = "#1fb94a", DOWN = "#eb6263";
 const volColor = (b) => alpha(b.close >= b.open ? UP : DOWN, 0.35);
@@ -77,12 +85,7 @@ export function initChart(niftyInst, sensexInst = null) {
     renderLegend(bar || lastBar);
   });
 
-  document.querySelectorAll("#chart-intervals button").forEach((b) =>
-    b.addEventListener("click", () => {
-      document.querySelectorAll("#chart-intervals button").forEach((x) => x.classList.toggle("on", x === b));
-      interval = b.dataset.iv;
-      load();
-    }));
+  document.getElementById("chart-interval").replaceWith(pickButton("chart-interval", INTERVALS, interval, "What one candle covers", (iv) => { interval = iv; load(); }));
   document.getElementById("chart-nifty").addEventListener("click", () => showInstrument(defaultInst));
   instrumentSearch(document.getElementById("chart-q"), document.getElementById("chart-results"), showInstrument);
   document.getElementById("chart-buy").addEventListener("click", () => current && openTicket(current, "BUY"));
@@ -235,13 +238,13 @@ export function barAt(t, last, iv, open) {
 }
 
 function bucketFor(tsShifted) {
-  const step = STEP[interval];
+  const step = STEP[interval], open = hours(current, tsShifted)[0];
   const dayStart = Math.floor(tsShifted / 86400) * 86400;
-  if (interval === "1D") return dayStart + SESSION_OPEN;
-  if (interval === "1W") return mondayOf(tsShifted) * 86400 + SESSION_OPEN;
-  if (interval === "1mo") return firstOf(tsShifted) * 86400 + SESSION_OPEN;
+  if (interval === "1D") return dayStart + open;
+  if (interval === "1W") return mondayOf(tsShifted) * 86400 + open;
+  if (interval === "1mo") return firstOf(tsShifted) * 86400 + open;
   const tod = tsShifted - dayStart;
-  return dayStart + SESSION_OPEN + Math.floor((tod - SESSION_OPEN) / step) * step;
+  return dayStart + open + Math.floor((tod - open) / step) * step;
 }
 
 function onTicks(batch) {
@@ -265,6 +268,8 @@ function onTicks(batch) {
     lastBar.high = Math.max(lastBar.high, t.ltp);
     lastBar.low = Math.min(lastBar.low, t.ltp);
     lastBar.volume = (lastBar.volume || 0) + dv;
+  } else if (!trading(current, now)) {
+    return;  // the last price of a shut market, or of the pre-open: not a candle of its own
   } else {
     lastBar = { time, open: t.ltp, high: t.ltp, low: t.ltp, close: t.ltp, volume: dv };
   }
