@@ -256,10 +256,10 @@ Safety model:
 The **Movers** tab lists instruments that moved **X% or more** in the last N minutes or hours (up to 24 hours), since the close N sessions (up to 250) or months (up to 12) ago, or since today's open. N months ago is the last close on or before that day of the month. **Sort** orders it by name, LTP, change or day change, either way; the default is the biggest move first. Pick the list (F&O stocks, all NSE stocks, MCX near-month futures, or everything in your watchlists), the direction and the percentage. The settings are remembered.
 
 - **Prices now** come from a second Kite websocket used only by Movers (Kite allows three per API key; orders are never priced from it), with a REST sample of the whole list every `SCAN_INTERVAL` seconds behind it. The newer one is used. The list is worked out again every second, and the rows tick in between. If neither source is delivering, the rows are removed and the tab says since when; old prices are not shown.
-- **Prices N minutes ago** come from the server's own samples, saved in `data/movers` so a restart keeps them. Where the server was off at that time, 1-minute candles are fetched instead: NSE stocks 20 at a time from Yahoo Finance (unofficial; only the stock names are sent), each used only if its latest price is within 1% of the live one; the rest, and everything if Yahoo is down or delayed, from Kite, about two a second. The tab says how many are loading, and those are left out until then.
+- **Prices N minutes ago** come from the server's own samples, saved in `data/movers` so a restart keeps them. Where the server was off at that time, Kite's 1-minute candles are fetched instead, up to two instruments a second: for F&O stocks and MCX as soon as the server starts or wakes up, for the rest when you ask, those that moved most today first. The tab says how many are loading, and those are left out until then.
 - **Closes N sessions or months ago** come from NSE's daily files, kept in `data/nse_daily` (about 30 MB for a year). The first time, the latest 32 sessions take a few seconds and the whole year about two minutes; after that only the new session's are fetched. They are adjusted with NSE's own list of corporate actions for splits, bonuses and dividends of 2% or more, as Kite's candles are. Stocks with a rights issue, merger or demerger since, and anything not on NSE, use Kite's daily candles, about two a second, kept on disk.
 - **MCX** contracts' history is fetched when the server starts. Where a contract is younger than the time asked, it is compared with the near-month contract of that day, marked `*`; the difference between the two contracts is part of the change.
-- F&O stocks, MCX and watchlists are always followed. *All NSE stocks* (EQ-series lines and ETFs) is followed only while you use it, so its own samples start when you first pick it.
+- F&O stocks, MCX and watchlists are always followed. *All NSE stocks* (EQ-series lines and ETFs) is followed from when you first pick it, for 12 hours, so its own samples start then.
 - Click a row to open its chart. **B** / **S** open the order ticket, and **+** adds it to the open watchlist.
 
 ## How it works
@@ -286,7 +286,6 @@ backend/
   settle.py        what expired contracts were settled at, in data/settlements.json
   scanner.py       movers scanner: live prices against samples, candles or daily closes
   dayfiles.py      NSE's daily price files and corporate actions
-  yahoo.py         1-minute closes of many NSE stocks at once, for Movers
   expr/            custom conditions: formula.py (parser), functions.py (library), evaluator.py
 frontend/          plain HTML/CSS/ES modules, no build step
   js/chart.js      TradingView lightweight-charts candles

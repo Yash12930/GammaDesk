@@ -2129,10 +2129,11 @@ def test_the_strategy_chart(p):
     names = "T.all('.cb-chart .name').map(x=>x.innerText)"
     text = lambda: p.text(".cb-chart .chart-legend")
     drawn = "(k)=>window.__series.slice(k).map(s=>s.data)"
-    price = lambda i: num(p.text(f".cb-leg[data-i='{i}'] b"))
+    price = lambda i: num(p.until(lambda: p.text(f".cb-leg[data-i='{i}'] b"), lambda t: t != "-"))
     pick = lambda i, n, v: (p.js("T.set(document.querySelectorAll('.cb-leg[data-i=\"%d\"] select')[%d],%s)" % (i, n, browser.json.dumps(v))), p.idle())
     p.until(names, ["26150 CE + 26150 PE"])  # at first: the ATM straddle, combined only
     assert [x[0:3] + x[4:] for x in legs()] == [["B", "1", "CE", "ATM · 26150"], ["B", "1", "PE", "ATM · 26150"]]
+    p.until(lambda: p.text("#cb-now"), lambda t: t != "-")
     p.until(lambda: num(p.text("#cb-now")), lambda v: v == pytest.approx(price(0) + price(1), abs=0.01))
     assert "O " in text() and num(p.js("T.all('.cb-chart .chart-legend b')[3].innerText")) == pytest.approx(price(0) + price(1), abs=0.01)
     # the legs too, then one alone, as a line and as candles

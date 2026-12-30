@@ -2,7 +2,6 @@
 import datetime as dt
 import json
 import time
-from array import array
 
 import pytest
 from conftest import DATA, IST, NOW, real_wait
@@ -52,7 +51,7 @@ class Feed:
 def s(w):
     f = Feed()
     x = sc.Scanner(lambda: f, 10, 60)
-    x.f, x._ahead, x.daily.ahead = f, True, lambda tokens: None   # nothing is fetched ahead, unless a test does
+    x.f, x.minutes.ahead, x.daily.ahead = f, lambda tokens: None, lambda tokens: None   # nothing is fetched ahead, unless a test does
     return x
 
 
@@ -226,7 +225,7 @@ def test_a_restart_keeps_the_samples(s, clock):
     go(s, clock, 600, AAA=105)
     clock.go(20)
     new = sc.Scanner(lambda: s.f, 10, 60)
-    new._ahead, new.daily.ahead = True, lambda tokens: None
+    new.minutes.ahead, new.daily.ahead = lambda tokens: None, lambda tokens: None
     new.sample()
     r = new.scan("fno", 10, 2)
     assert hits(r) == {"AAA": 5.0} and not r["loading"] and not s.f.asked
@@ -606,11 +605,10 @@ def test_what_is_being_fetched_is_not_fetched_again(s, monkeypatch):
 
 
 def test_commodities_are_fetched_ahead(s, clock):
-    del s.daily.ahead
-    s._ahead = False
+    del s.daily.ahead, s.minutes.ahead
     s.f.hist = {(21, "1D"): OSError("no login")}
     s.sample()
-    assert real_wait(lambda: s.daily._failed and 21 in s.minutes.bars)
+    assert real_wait(lambda: s.daily._failed and len(s.minutes.bars) == 3)
     n = len(s.f.asked)
     s.sample()
     assert not s.daily.pending() and len(s.f.asked) == n      # not again and again
@@ -622,80 +620,60 @@ def test_commodities_are_fetched_ahead(s, clock):
     assert hits(r) == {"GOLD27JANFUT": 25.0} and not r["loading"]
 
 
-# ------------------------------------------------------------------ many at once
+# ------------------------------------------------------------------ the minutes the server missed
 @pytest.fixture
-def bulk(s, clock, monkeypatch):
-    """Yahoo, as {symbol: [(time, close)]} or an exception; asked: the symbols of each call."""
-    answer, asked = {}, []
-
-    def closes(symbols):
-        asked.append(sorted(symbols))
-        return known(symbols), True
-
-    def known(symbols):
-        if "down" in answer:
-            raise RuntimeError("HTTP 429")
-        return {k: (array("q", [int(t) for t, _ in v]), array("f", [c for _, c in v])) for k, v in answer.items() if k in symbols}
-    monkeypatch.setattr(sc.yahoo, "minute_closes", closes)
-    s.f.daily_files = True
-    s.files = Files({"AAA": [80, 90, 100]})
-    s.sample()
-    clock.go(1800)
-    s.f.px[1], s.f.px[2] = (120, 100, 100), (110, 100, 100)
-    s.sample()
-    s.answer, s.bulk = answer, asked
+def missed(s):
+    del s.minutes.ahead
     return s
 
 
-def test_a_gap_is_filled_many_at_once(bulk):
-    s, t = bulk, time.time()
-    s.answer.update(AAA=[(t - 3600, 90), (t - 660, 100), (t - 60, 120.5)], BBB=[(t - 660, 100), (t - 60, 105)])
-    s.f.hist = {(2, "1m"): [(t - 660, 88)]}
-    r = until(s, "fno", 10, 2)
-    assert hits(r) == {"BBB": 25.0, "AAA": 20.0} and s.bulk == [["AAA", "BBB"]] and s.f.asked == [(2, "1m")]   # BBB's latest there isn't the live price
-    assert hits(s.scan("fno", 40, 2))["AAA"] == 33.33 and len(s.bulk) == 1    # further back: already there
-    assert until(s, "mcx", 10, 2)["priced"] == 0 and s.f.asked[-1] == (21, "1m")
+def test_missed_minutes_are_fetched_at_the_start_and_after_a_sleep(missed, clock):
+    s, t = missed, time.time()
+    s.f.hist = {(k, "1m"): [(t - 7200, 100)] for k in (1, 2, 21)}
+    s.sample()
+    assert real_wait(lambda: len(s.f.asked) == 3) and [t for t, _ in s.f.asked] == [21, 1, 2]
+    s.f.px[1] = (110, 100, 100)
+    clock.go(10), s.sample()
+    r = s.scan("fno", 90, 2)
+    assert hits(r) == {"AAA": 10.0} and not r["loading"] and len(s.f.asked) == 3      # there already
+    for _ in range(5):
+        clock.go(60), s.sample()
+    assert len(s.f.asked) == 3
+    clock.go(1200), s.sample()     # asleep
+    assert real_wait(lambda: len(s.f.asked) == 6)
 
 
-@pytest.mark.parametrize("last,ago,used", [(110, 3000, True), (110.5, 3000, False), (110.5, 100, True), (112, 10, False)])
-def test_yahoo_s_latest_must_be_the_live_price(bulk, last, ago, used):
-    """BBB is at 110. Without a candle for minutes it hasn't traded, so its price is still that one, or Yahoo is behind."""
-    s, t = bulk, time.time()
-    s.answer.update(AAA=[(t - 60, 120)], BBB=[(t - 7000, 100), (t - ago, last)])
-    s.f.hist = {(2, "1m"): [(t - 7000, 50)]}
-    until(s, "fno", 60, 2)
-    assert s.f.asked == ([] if used else [(2, "1m")])
+def test_a_quick_restart_missed_nothing(missed, clock):
+    s = missed
+    clock.to(NOW.replace(hour=23, minute=55))
+    t = time.time()
+    for m in range(sc.MAX_MINUTES, 0, -1):    # a day of samples, up to a minute ago
+        s.log._put(t - m * 60, [1], [100.0])
+    s.log._name = s.f.name
+    s.sample()
+    assert not s.minutes.pending() and not s.f.asked
 
 
-def test_without_yahoo(bulk, clock):
-    s, t = bulk, time.time()
-    s.answer["down"] = 1
-    s.f.hist = {(k, "1m"): [(t - 660, 100)] for k in (1, 2)}
-    r = until(s, "fno", 10, 2)
-    assert hits(r) == {"AAA": 20.0, "BBB": 10.0} and not r["error"] and len(s.bulk) == 1 and len(s.f.asked) == 2
+def test_what_moved_most_today_is_fetched_first(s, clock):
+    s.f.px[1], s.f.px[2], s.f.px[3] = (101, 100, 100), (100, 100, None), (92, 100, 100)
+    s._on_demand["nse"] = time.time()
+    s.sample()
+    with s.minutes._cv:
+        s.scan("nse", 60, 0, "both")
+        assert list(s.minutes._want)[:2] == [3, 1]
+    assert real_wait(lambda: len(s.f.asked) == 6) and [t for t, _ in s.f.asked][:2] == [3, 1]
 
 
-def test_yahoo_s_answer(clock, monkeypatch):
-    from backend import yahoo
-    t, asked, reply = int(time.time()), [], {}
-
-    def get(url, params, headers, timeout):
-        asked.append(params["symbols"].split(","))
-        body = {x: {"timestamp": [t - 120, t - 60, t - reply.get("age", 0)], "close": [1.5, None, 2]} for x in asked[-1] if not x.startswith("NO")}
-        return type("R", (), {"status_code": reply.get("code", 200), "json": lambda self: {**body, "EMPTY.NS": {"symbol": "EMPTY.NS"}}})()
-    monkeypatch.setattr(yahoo._http, "get", get)
-    got, trading = yahoo.minute_closes(["NONE", "M&M"] + [f"S{i}" for i in range(30)])
-    assert trading and sorted(len(a) for a in asked) == [15, 20] and len(got) == 31 and "NONE" not in got and "EMPTY" not in got
-    assert list(got["M&M"][0]) == [t - 120, t] and list(got["M&M"][1]) == [1.5, 2]
-    assert yahoo.minute_closes([]) == ({}, True)
-    reply["age"] = 900
-    with pytest.raises(RuntimeError, match="delayed"):
-        yahoo.minute_closes(["AAA"])
-    clock.to(NOW.replace(hour=20))    # closed: the last candle is hours old
-    assert yahoo.minute_closes(["AAA"])[0] and not yahoo.minute_closes(["AAA"])[1]
-    reply["code"] = 429
-    with pytest.raises(RuntimeError, match="429"):
-        yahoo.minute_closes(["AAA"])
+def test_no_quotes_for_a_list_on_demand_that_streams(s, monkeypatch):
+    asked, snap = [], s.f.snapshot
+    monkeypatch.setattr(s.f, "snapshot", lambda t: asked.append(set(t)) or snap(t))
+    s._on_demand["nse"] = time.time()
+    s.sample()
+    s.f.live = {1, 2, 3}
+    s.sample()
+    s.f.live = set()
+    s.sample()
+    assert 3 in asked[0] and 1 in asked[1] and 3 not in asked[1] and 3 in asked[2]   # a stream that is down: quotes again
 
 
 def test_files_still_loading(s):

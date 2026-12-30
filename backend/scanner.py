@@ -7,15 +7,15 @@ shown at an old price.
 
 The price then is used only if it is from the time asked:
 - minutes: the server's own samples, one every SCAN_INTERVAL seconds for SCAN_MAX_MINUTES and one a minute for a day
-  (saved to disk, so a restart keeps them). Where they have a gap (server off, asleep), the close of the 1-minute
-  candle ending at that time, fetched in the background: NSE stocks many at once from Yahoo (yahoo.py) where its
-  latest price is the live one, everything else from the provider, one call each.
+  (saved to disk, so a restart keeps them). Where they have a gap (server off, asleep), the close of the
+  provider's 1-minute candle ending at that time, fetched in the background, one call an instrument, the
+  ones that moved most today first. For the lists followed from the start that is done ahead.
 - days, months: NSE's daily files (dayfiles.py) where they can be trusted, else the provider's daily candles, fetched
   in the background (paced with the other history fetchers: Kite allows about 3 calls a second) and saved to disk.
   They are refetched once a session has closed since, or when they disagree with the live previous close; an NSE
   stock's stay good for as long as NSE's files show nothing that would have changed them (DailyCloses.kept).
   An MCX contract younger than that is compared with the contract that was the near one then.
-The list asked for last is fetched first, and the MCX contracts' history is fetched ahead, so they needn't wait.
+The list asked for last is fetched first, and the MCX contracts' daily candles are fetched ahead, so they needn't wait.
 """
 from __future__ import annotations
 
@@ -31,7 +31,7 @@ from bisect import bisect_left, bisect_right
 from datetime import date, datetime, timedelta
 from typing import Callable, Optional
 
-from . import watchlists, yahoo
+from . import watchlists
 from .config import DATA_DIR
 from .dayfiles import GAP, HISTORY_DAYS, ODD, DayFiles
 from .files import write_json
@@ -47,7 +47,8 @@ UNIVERSES = {
 }
 NAN = float("nan")
 ALWAYS = ("fno", "mcx", "watchlists")   # sampled from server start
-ON_DEMAND_TTL = 30 * 60                   # "nse" (~2,500 stocks on Kite) is sampled only while someone uses it
+ON_DEMAND_TTL = 12 * 3600                 # "nse" (~2,800 stocks on Kite) is sampled for the rest of the day once someone used it
+ASLEEP = 180                              # seconds between two samples after which the minutes in between are missing
 MAX_DAYS = 250                            # sessions back a days scan can look
 MAX_MONTHS = 12                           # calendar months back a months scan can look
 MAX_MINUTES = 24 * 60                     # how far back a minutes scan can look (beyond the samples: 1-minute candles)
@@ -58,11 +59,6 @@ MINUTES_KEPT = MAX_MINUTES * 60 + 300     # seconds of 1-minute candles kept: a 
 SLOTS = MAX_MINUTES + 60                  # one-a-minute samples kept
 SLOT_AGE = 90                             # a one-a-minute sample stands for a time at most this many seconds after it
 AHEAD_WEIGHT = 2                          # what is fetched ahead takes two turns of the shared pace: half the rate
-BULK = 400                                # stocks asked of Yahoo at a time, so that the first ones show soon
-BULK_RETRY = 300                          # seconds without it after it failed
-SAME = 0.01                               # its latest price must be this close to the live one
-QUIET = 150                               # seconds without a candle after which it must be the live one
-UNCHANGED = 0.0005
 DAILY_FILE = DATA_DIR / "daily_closes.json"
 OLD_SPAN = 62                             # calendar days in the closes saved before they said how many
 DAILY_KEEP = 30 * 86400                   # daily closes not refetched this long (no longer scanned, expired) are dropped
@@ -231,17 +227,13 @@ class MinuteCloses:
     """Each instrument's 1-minute closes (bar start times, closes) of the last day, fetched in the background. Usable
     for a time T while they were fetched at or after T."""
 
-    def __init__(self, get_data: Callable, live: Callable = lambda token: None) -> None:
-        """live(token): its price now, to check Yahoo's against."""
+    def __init__(self, get_data: Callable) -> None:
         self._get_data = get_data
-        self._live = live
         self._cv = threading.Condition()
         self._want: dict[int, tuple] = {}         # token -> (earliest time needed, when last asked for)
-        self._busy: set[int] = set()              # being fetched: not to be fetched again meanwhile
+        self._busy: Optional[int] = None          # being fetched: not to be fetched again meanwhile
         self.bars: dict[int, tuple] = {}          # token -> (fetched at, start times, closes, the earliest time they do for)
         self.error: Optional[str] = None
-        self._single: dict[int, float] = {}       # stocks Yahoo had no usable answer for -> when it is asked again
-        self._bulk_next = 0.0
         threading.Thread(target=self._run, daemon=True, name="minute-closes").start()
 
     def price_at(self, tokens: list[int], when: float) -> dict[int, Optional[float]]:
@@ -255,7 +247,7 @@ class MinuteCloses:
                 if b is not None and b[3] <= when <= b[0]:  # reaches back to `when`, and was fetched after it
                     i = _last_le(b[1], when - 60)  # the bar that ended at or before `when`
                     out[tok] = float(b[2][i]) if i >= 0 else None
-                elif tok not in self._busy:
+                elif tok != self._busy:
                     w = self._want.get(tok)
                     self._want[tok] = (min(w[0], when) if w else when, now)
             if self._want:
@@ -273,63 +265,17 @@ class MinuteCloses:
         with self._cv:
             return len(self._want)
 
-    def _many(self, first: int) -> dict[int, str]:
-        """{token: symbol} of the stocks waiting that Yahoo is to be asked for; none if the first isn't one."""
-        data, now = self._get_data(), time.time()
-        if not data.daily_files or now < self._bulk_next:
-            return {}
-        out = {}
-        for tok in (first, *(t for t, (_, asked) in self._want.items() if now - asked <= ASKED_TTL)):
-            inst = data.instruments.get(tok)
-            if inst and inst.exchange == "NSE" and inst.kind == "EQ" and self._single.get(tok, 0) <= now:
-                out[tok] = inst.symbol
-            elif tok == first:
-                return {}
-            if len(out) == BULK:
-                break
-        return out
-
-    def _bulk(self, stocks: dict[int, str]) -> None:
-        """Yahoo's candles of these stocks. The ones it has no usable answer for are left to the provider."""
-        now = time.time()
-        oldest = now - MINUTES_KEPT
-        try:
-            got, trading = yahoo.minute_closes(list(stocks.values()))
-        except Exception as e:
-            log.warning("1-minute prices from Yahoo not used: %s", e)
-            self._bulk_next = now + BULK_RETRY
-            return
-        usable = {}
-        for tok, symbol in stocks.items():
-            times, closes = got.get(symbol) or ((), ())
-            ltp = self._live(tok)
-            # not traded for minutes: then its price is still that one. Otherwise Yahoo is behind
-            near = SAME if closes and (not trading or now - times[-1] <= QUIET) else UNCHANGED
-            if ltp and closes and abs(closes[-1] / ltp - 1) <= near:
-                k = max(_last_le(times, oldest - 60), 0)
-                usable[tok] = (now, times[k:], closes[k:], oldest)
-            else:
-                self._single[tok] = now + 3600
-        with self._cv:
-            self.bars.update(usable)
-
     def _run(self) -> None:
         while True:
             with self._cv:
-                self._busy = set()
+                self._busy = None
                 while not self._want:
                     self._cv.wait()
                 tok = max(self._want, key=lambda t: self._want[t][1])   # the first of the list asked for last
                 need, asked = self._want.pop(tok)
                 if asked != AHEAD and time.time() - asked > ASKED_TTL:
                     continue
-                many = self._many(tok) if asked != AHEAD else {}
-                for t in many:
-                    self._want.pop(t, None)
-                self._busy = {tok, *many}
-            if many:
-                self._bulk(many)       # what it couldn't answer is asked for again by the next scan
-                continue
+                self._busy = tok
             data = self._get_data()
             inst = data.instruments.get(tok)
             if not inst:
@@ -482,14 +428,15 @@ class Scanner:
         self._tokens: list[int] = []
         self._tokens_at = 0.0
         self._sampled: tuple = ()
+        self._always: set[int] = set()           # tokens of the lists sampled from the start
         self._on_demand: dict[str, float] = {}   # universe -> last time it was asked for
         self._wake = threading.Event()           # sample now: a list was just picked
         self.last_error: str | None = None
         self.log = MinuteLog()
         self.daily = DailyCloses(get_data)
         self.files = DayFiles(get_data)
-        self.minutes = MinuteCloses(get_data, lambda t: (self.now.get(t) or (None,))[0])
-        self._ahead = False                      # MCX's last day asked for
+        self.minutes = MinuteCloses(get_data)
+        self._ahead = 0.0                        # the last sample that what is missing before it was asked for
 
     @property
     def data(self):
@@ -527,6 +474,8 @@ class Scanner:
             toks: dict[int, None] = {}   # in this order: the stream has a limit
             for name in names:
                 toks.update(dict.fromkeys(i.token for i in self.universe(name)))
+                if name == ALWAYS[-1]:
+                    self._always = set(toks)
             self._tokens, self._tokens_at, self._sampled = list(toks), now, names
         return self._tokens
 
@@ -557,14 +506,11 @@ class Scanner:
         data = self.data
         data.stream_prices(toks, self._on_price)
         self.files.table()                    # ready before a days scan asks
-        mcx = [i.token for i in self.universe("mcx")]
-        self.daily.ahead(mcx)
-        if not self._ahead:
-            self._ahead = True
-            self.minutes.ahead(mcx)
+        self.daily.ahead([i.token for i in self.universe("mcx")])
         asked, error = time.time(), None
         try:
-            snap = data.snapshot(toks)
+            live = data.streaming()           # what is only on demand and streams needs no quotes: Kite limits those
+            snap = data.snapshot([t for t in toks if t in self._always or t not in live or t not in self.now])
         except Exception as e:
             if not data.streaming():
                 raise
@@ -591,8 +537,22 @@ class Scanner:
             for tok, arr in self.px.items():   # not sampled now: a gap
                 arr[self.head] = prices.get(tok, NAN)
         self.log.add(data.name, now, prices, self.lock)
+        if now - self._ahead > ASLEEP:        # just started, or was asleep
+            for name in ("mcx", "fno"):
+                if self._gap(name, now):
+                    self.minutes.ahead([i.token for i in self.universe(name)])
+        self._ahead = now
         if error:
             log.warning("scanner REST sample failed, using the stream: %s", error)
+
+    def _gap(self, name: str, now: float) -> bool:
+        """Whether minutes of its trading hours in the last day have no sample."""
+        first, last = (540, 1435) if name == "mcx" else (555, 930)
+        for m in range(2, MAX_MINUTES):
+            t = datetime.fromtimestamp(now - m * 60, IST)
+            if t.weekday() < 5 and first <= t.hour * 60 + t.minute < last and self.log.slot_at(now - m * 60) is None:
+                return True
+        return False
 
     # -- queries ----------------------------------------------------------------
     def _fresh(self, tok: int, now: float, live: set) -> Optional[tuple]:
@@ -615,7 +575,7 @@ class Scanner:
             out.append((self.log.px, slot))
         return out
 
-    def _then(self, insts: list, when: float) -> tuple[dict, int]:
+    def _then(self, insts: list, when: float, quotes: dict) -> tuple[dict, int]:
         """({token: price at `when`}, how many are still loading)."""
         out, missing = {}, []
         with self.lock:
@@ -628,7 +588,8 @@ class Scanner:
                         break
                 else:
                     missing.append(inst.token)
-        got = self.minutes.price_at(missing, when) if missing else {}
+        moved = lambda t: abs(quotes[t][0] / quotes[t][3] - 1) if quotes[t][3] else 0.0
+        got = self.minutes.price_at(sorted(missing, key=moved, reverse=True), when) if missing else {}
         out.update({t: p for t, p in got.items() if p})
         return out, len(missing) - len(got)
 
@@ -767,7 +728,7 @@ class Scanner:
                 meta["error"] = self.daily.error
         else:
             minutes = min(max(float(minutes), 0.5), MAX_MINUTES)
-            got, meta["loading"] = self._then(known, now - minutes * 60)
+            got, meta["loading"] = self._then(known, now - minutes * 60, quotes)
             then = {t: (p, None) for t, p in got.items()}
             if meta["loading"]:
                 meta["error"] = self.minutes.error
