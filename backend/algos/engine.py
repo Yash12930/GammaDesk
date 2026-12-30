@@ -98,7 +98,9 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
 
     def _step_algo(self, a: dict) -> None:
         self._follow_atm(a)
-        self.data.subscribe([l["token"] for l in a["legs"]])
+        if not self._settle_expired(a):
+            return
+        self.data.subscribe([l["token"] for l in a["legs"] if not self._expired(l)])
         st = a["state"]
 
         if st == "waiting":
@@ -148,7 +150,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
             if a["mode"] == "watch":  # a leg with no price at Start is priced from its first tick
                 for l in a["legs"]:
                     if l["status"] == "open" and l["entry_price"] is None:
-                        l["entry_price"] = self._ltp(l["token"])
+                        l["entry_price"] = self._leg_ltp(l)
             self._mark_pnl(a)
             res = self._fire(a, "rules", self._rule_values(a, "rules"))
             if res and a["mode"] == "watch":
@@ -180,13 +182,15 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                 return
             self._track_rule_orders(a)  # a rule's order that filled just before (or during) the exit is exited too
             if a.pop("_exit_pending", False):
-                if not self._do_exit(a, [l for l in a["legs"] if l["status"] == "open"]):
+                todo = [l for l in a["legs"] if l["status"] == "open" and not self._expired(l)]
+                if todo and not self._do_exit(a, todo):
                     a["_exit_pending"] = True  # positions couldn't be read: again next step, no try used
                 self._orders_at = 0
                 return
             self._track(a)
             self._mark_low(a, self._pnl_complete(a))
-            open_legs = [l for l in a["legs"] if l["status"] == "open"]
+            over = [l for l in a["legs"] if l["status"] == "open" and self._expired(l)]  # wait for their price
+            open_legs = [l for l in a["legs"] if l["status"] == "open" and l not in over]
             self._hurry_exits(a)
             retry = [l for l in open_legs if l["exit_tries"] < MAX_EXIT_RETRIES and not self._hedges(a, l)]
             if retry:
@@ -200,7 +204,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                 self._do_exit(a, retry)
                 self._orders_at = 0
                 return
-            if any(l["status"] in ("exiting", "entering") for l in a["legs"]):
+            if over or any(l["status"] in ("exiting", "entering") for l in a["legs"]):
                 return
             if not open_legs and self._late_orders(a):
                 return
@@ -221,10 +225,11 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
         live = a["state"] in ACTIVE or a["state"] == "stopped"
         broker = self._broker_pnl({l["token"] for l in a["legs"] if l.get("adopted")}) if live else {}
         for l in a["legs"]:
-            ltp = self._ltp(l["token"])
+            over = self._expired(l)
+            ltp = None if over else self._ltp(l["token"])
             pnl = None
             if l.get("adopted"):
-                pnl = broker.pop(l["token"], None) if live else l.get("final_pnl")
+                pnl = broker.pop(l["token"], None) if live and not over else l.get("final_pnl")
             elif l["entry_price"] is not None:
                 if l["status"] == "closed" and l["exit_price"] is not None:
                     pnl = (l["exit_price"] - l["entry_price"]) * l.get("exit_qty", l["qty"]) * l.get("multiplier", 1)
@@ -232,7 +237,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                     pnl = (ltp - l["entry_price"]) * l["qty"] * l.get("multiplier", 1)
                 if pnl is not None:
                     pnl += l.get("booked", 0.0)  # booked earlier, when an order cut this leg's size
-            inst = self.data.instruments.get(l["token"])
+            inst = None if over else self.data.instruments.get(l["token"])
             legs.append({**l, "ltp": ltp, "pnl": round(pnl, 2) if pnl is not None else None,
                          # for the page's own pickers
                          "name": inst.name if inst else None, "strike": inst.strike if inst else None,
@@ -241,7 +246,8 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                          "tick_size": (getattr(inst, "tick_size", 0) or 0.05) if inst else None})  # the page checks prices by it
         v["legs"], v["seq"] = legs, next(self._seq)  # the page drops a pushed list older than an answer it has had since
         if a["state"] in ("running", "stopped", "exiting") or (a["state"] == "waiting" and any(l["status"] == "open" for l in a["legs"])):
-            v["pnl"] = self._pnl(a)
+            unknown = any(l["status"] in ("open", "exiting") and self._expired(l) for l in a["legs"])
+            v["pnl"] = None if unknown else self._pnl(a)
         return v
 
     def start_loop(self) -> None:

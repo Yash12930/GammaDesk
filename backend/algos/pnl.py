@@ -9,6 +9,16 @@ class Pnl:
         t = self.hub.latest.get(token)
         return t["ltp"] if t else None
 
+    def _expired(self, l: dict, ask: bool = False) -> Optional[dict]:
+        """Of a leg on a paper desk whose contract's expiry day is over: {"price": what it was settled at, None until
+        known}. Else None. ask: look for that price."""
+        look = getattr(self._get_broker(), "expired", None)
+        return look(l, ask) if look else None
+
+    def _leg_ltp(self, l: dict) -> Optional[float]:
+        """An expired leg's token has an old price, or another contract's."""
+        return None if self._expired(l) else self._ltp(l["token"])
+
     def _broker_pnl(self, tokens, max_age: float = 3.0) -> dict[int, float]:
         """The broker's P&L column for these contracts (as on Kite's Positions page: today's closed trades in them
         plus what is open), moved on with the live price between position fetches."""
@@ -17,8 +27,11 @@ class Pnl:
             t = int(p.get("token") or 0)
             if t not in out:
                 continue
-            pnl = float(p.get("pnl") or 0)
             ltp, then = self._ltp(t), p.get("ltp")
+            pnl = p.get("pnl")
+            if pnl is None:  # paper: it had no price yet
+                pnl, then = p.get("realised") or 0.0, p.get("avg_price")
+            pnl = float(pnl)
             if ltp is not None and then:
                 pnl += (ltp - float(then)) * int(p.get("qty") or 0) * float(p.get("multiplier") or 1)
             out[t] += pnl
@@ -31,7 +44,7 @@ class Pnl:
         adopted = {l["token"] for l in a["legs"] if l.get("adopted")}
         for l in a["legs"]:
             if l["status"] in ("open", "exiting") and l["entry_price"] is not None and not l.get("adopted"):
-                ltp = self._ltp(l["token"])
+                ltp = self._leg_ltp(l)
                 if ltp is not None:
                     total += (ltp - l["entry_price"]) * l["qty"] * l.get("multiplier", 1)
         if adopted:
@@ -62,8 +75,10 @@ class Pnl:
     def _pnl_complete(self, a: dict) -> Optional[float]:
         """Combined P&L, or None while any open leg has no price yet (a partial sum could trip a rule)."""
         for l in a["legs"]:
-            if (l["status"] in ("open", "exiting") and l["entry_price"] is not None and not l.get("adopted")
-                    and self._ltp(l["token"]) is None):
+            if l["status"] not in ("open", "exiting") or l["entry_price"] is None or self._leg_ltp(l) is not None:
+                continue
+            if (not l.get("adopted") or self._expired(l)
+                    or any(p.get("pnl") is None for p in self.ev.positions() if int(p.get("token") or 0) == l["token"])):
                 return None
         return self._pnl(a)
 

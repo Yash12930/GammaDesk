@@ -41,6 +41,7 @@ class Contracts:
         l = a["legs"][n]
         units = l["lots"] * inst.lot_size
         l.update(token=inst.token, symbol=inst.symbol, exchange=inst.exchange, kind=inst.kind, lot_size=inst.lot_size,
+                 name=inst.name, strike=inst.strike, expiry=inst.expiry.isoformat(),
                  multiplier=inst.multiplier, qty=units if l["side"] == "BUY" else -units, atm_strike=strike)
         for key, (prefix, _, _, _) in RULE_SETS.items():
             for k, r in enumerate(a[key]):

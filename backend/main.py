@@ -42,7 +42,8 @@ log = logging.getLogger("terminal")
 hub = TickHub()
 data: Provider = make_provider(config.DATA_PROVIDER, hub)
 providers: dict[str, Provider] = {data.name: data}
-paper = PaperBroker(hub)
+settlements = Settlements(lambda: data)
+paper = PaperBroker(hub, lambda: data, lambda *a: settlements.leg(*a))
 if config.BROKER == "paper":
     broker = paper
 elif config.BROKER == data.name:
@@ -85,7 +86,6 @@ desks = {"main": Desk("main", broker, config.DATA_DIR / "algos.json")}
 if broker is not paper and config.PAPER_PORT and config.PAPER_PORT != config.PORT:
     desks["paper"] = Desk("paper", paper, config.DATA_DIR / "algos_paper.json")
 scanner = Scanner(lambda: data, config.SCAN_INTERVAL, config.SCAN_MAX_MINUTES)
-settlements = Settlements(lambda: data)
 
 
 def _desk(request) -> Desk:
@@ -107,6 +107,8 @@ async def lifespan(_app: FastAPI):
         _start_in_background(p)
     for d in desks.values():
         d.algos.start_loop()
+    if any(d.paper for d in desks.values()):
+        paper.start_loop()
     scanner.start_loop()
     phone.start()
     yield

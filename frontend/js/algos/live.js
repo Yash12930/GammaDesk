@@ -105,7 +105,7 @@ export function livePart(ui) {
       const pnlQty = plan ? plan.adopt : qty;  // an Enter held leg: P&L of what you hold now, not of the target
       // a held leg: Kite's P&L column for the contract, moved on with the live price
       const row = fromPosition && A.posRow ? A.posRow.get(Number(l.token)) : undefined;
-      const pnl = row ? Number(row.pnl) + (ltp != null && row.ltp ? (ltp - row.ltp) * row.qty * (row.multiplier || 1) : 0)
+      const pnl = row && row.pnl != null ? Number(row.pnl) + (ltp != null && row.ltp ? (ltp - row.ltp) * row.qty * (row.multiplier || 1) : 0)
         : entry != null && ltp != null && pnlQty ? (ltp - entry) * pnlQty * (l.multiplier || 1) : null;
       tr.querySelector('[data-c="entry"]').textContent = entry != null ? px(entry) : "-";
       tr.querySelector('[data-c="entry"]').title = entry != null ? "Your position's average price" : `Set at ${isAlerts ? "Start" : "entry"}`;

@@ -2,6 +2,7 @@
 NIFTY's last expiry has a lot of 75, the others 65 (as when the exchange changes it).
   GET /test/price?name=NIFTY&p=26000   this underlying is at p now (its futures and options follow)
   GET /test/broker?symbol=&side=&how=  how the next orders on it go: refuse | rest | "" (as usual)
+  GET /test/hold?...                   a position in a contract, listed or not: a fill's fields
   GET /test/whose                      its DATA_DIR
   GET /test/reset                      no algos, baskets, strategies, orders or positions, the first watchlists and prices"""
 import datetime as dt
@@ -49,6 +50,12 @@ def price(name: str, p: float):
 
 def broker(symbol: str = "", side: str = "", how: str = ""):  # noqa: A002
     RULES.clear() if not symbol else RULES.update({(symbol, side): how})
+    return {"ok": True}
+
+
+def hold(symbol: str, name: str, kind: str, expiry: str, qty: int, price: float, lot: int, strike: float | None = None):
+    main.paper._fills.append({"token": 1, "symbol": symbol, "exchange": "MCX" if name == "CRUDEOIL" else "NFO", "product": "NRML", "qty": qty, "price": price,
+                              "multiplier": 1, "ts": 0, "name": name, "kind": kind, "strike": strike, "expiry": expiry, "lot_size": lot})
     return {"ok": True}
 
 
@@ -106,7 +113,7 @@ def whose():
     return {"dir": os.environ["DATA_DIR"]}
 
 
-for path, fn in (("/test/whose", whose), ("/test/price", price), ("/test/broker", broker), ("/test/reset", reset)):
+for path, fn in (("/test/whose", whose), ("/test/price", price), ("/test/broker", broker), ("/test/hold", hold), ("/test/reset", reset)):
     main.app.add_api_route(path, fn)
     main.app.router.routes.insert(0, main.app.router.routes.pop())  # before the page's catch-all
 uvicorn.run(main.app, host="127.0.0.1", port=config.PORT, log_level="warning")

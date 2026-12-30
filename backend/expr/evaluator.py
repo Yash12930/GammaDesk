@@ -74,6 +74,9 @@ class Ctx:
     def positions(self) -> list[dict]:
         return self.ev.positions()
 
+    def pnl(self, inst: Optional[Instrument] = None) -> float:
+        return self.ev.pnl(inst)
+
 
 class Evaluator:
     def __init__(self, get_data: Callable, get_broker: Callable, hub) -> None:
@@ -240,15 +243,32 @@ class Evaluator:
             self._positions_at = time.time()
         return self._positions
 
-    def position(self, inst: Instrument) -> Optional[dict]:
-        hits = [p for p in self.positions()
+    def _rows(self, inst: Instrument) -> list[dict]:
+        return [p for p in self.positions()
                 if (p.get("token") and int(p["token"]) == inst.token) or p.get("symbol") == inst.symbol]
+
+    def position(self, inst: Instrument) -> Optional[dict]:
+        hits = self._rows(inst)
         if not hits:
             return None
         qty = sum(int(p.get("qty") or 0) for p in hits)
-        pnl = sum(float(p.get("pnl") or 0) for p in hits)
         avg = next((float(p["avg_price"]) for p in hits if p.get("qty")), 0.0)
-        return {"qty": qty, "pnl": pnl, "avg_price": avg}
+        return {"qty": qty, "avg_price": avg}
+
+    def pnl(self, inst: Optional[Instrument] = None) -> float:
+        """The P&L of one instrument's positions, or of all. An error while one of them has no price: the sum of the
+        others isn't it, and could trip a rule."""
+        rows = self.positions() if inst is None else self._rows(inst)
+        unpriced = [p for p in rows if p.get("pnl") is None]
+        over = next((p for p in unpriced if p.get("over")), None)
+        if over:
+            raise SheetError("#N/A", f"{over['symbol']} expired and its settlement price isn't known")
+        if unpriced:
+            toks = [int(p["token"]) for p in unpriced]
+            self.data.subscribe(toks)
+            self._missing.update(toks)
+            raise SheetError(LOADING, f"waiting for {unpriced[0]['symbol']} price")
+        return float(sum(float(p["pnl"]) for p in rows))
 
     def refill_missing(self) -> None:
         """REST-fill instruments the stream hasn't ticked yet (at most every 2 s)."""

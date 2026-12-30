@@ -7,7 +7,7 @@ A browser-based trading terminal for NSE, BSE and MCX (NIFTY, SENSEX, BANKEX, st
 - **Multiple watchlists**: create, rename, delete and search. **Sort** (name, LTP, change, change %, open, high, low, close, volume, OI, lot size, expiry; either way; remembered per list) follows the live prices, and holds still while the mouse is over the list. Stored by instrument rather than broker token, so they survive a provider switch
 - **F&O watchlist**: every F&O underlying with spot, near-month future and lot size
 - **Show** menus (watchlists, F&O, Movers, Positions, Holdings, futures buildup) pick what each row or table shows, remembered in the browser. Watchlist and F&O rows: change in rupees and/or %, a direction arrow, change from the previous close or today's open, open / high / low, previous close, volume, OI and bid / ask (on F&O rows, volume and OI are the future's)
-- **Positions and Orders** (sidebar tabs): live P&L, B / S, cancel, one-click exit (the server reads the position fresh and closes exactly what is open; the button stays off until positions refresh)
+- **Positions and Orders** (sidebar tabs): live P&L, B / S, cancel, one-click exit (the server reads the position fresh and closes exactly what is open; the button stays off until positions refresh). Paper positions are closed at expiry (see *Paper positions at expiry*)
 - **Algo** on hover (watchlists, F&O, search, positions, orders): adds the instrument as a leg of the algo being edited, or of a new algo. A position is added as a held leg; an order as a new leg with its side and quantity
 - **Movers**: stocks (or commodities, or your watchlists) that moved X% or more in the last N minutes or hours, since today's open, or since the close N sessions or months ago, live. You set X, N and the direction
 - **Order ticket**: opens as LIMIT at the LTP, on the tick. The price stays put while the LTP beside it moves. Shows Kite's required margin for the order and, on the live desk, the available margin
@@ -98,6 +98,17 @@ If Kite's live prices stop, the header shows **PRICES STOPPED** with the time. A
 ### Paper desk on port 8001
 
 With `BROKER=kite`, the same server also serves a paper desk at http://127.0.0.1:8001. You log in to Kite once, on 8000, and both pages use that login, the same live prices, the same instrument list and the same watchlists, with no second Kite connection. Orders placed on 8001 are simulated, and the paper desk has its own orders, positions and algos (`data/paper_state.json`, `data/algos_paper.json`). Each page has a link to the other in the header, and the paper tab is titled "PAPER · Gamma Desk". If port 8001 is taken, the server starts without the paper desk and says so.
+
+### Paper positions at expiry
+
+Once a contract's expiry day is over (from midnight IST), on any paper desk:
+
+- **Positions** in it are closed at what the exchange settled it at: an option at its intrinsic value, a future at the settlement price. The P&L is realised, and the row says *settled* with the date. It is done once and saved with the fills (`data/paper_state.json`), so a restart changes nothing. Stock contracts are settled in cash too; no shares are delivered.
+- **The price** comes from the exchange's file of that day for NSE and BSE, and from the close of the future it was on for a commodity option. It is looked for every few seconds while the server runs (a failed lookup: again after 5 minutes).
+- **Until it is known**, the position stays open and says *settlement price not known*. Its LTP and P&L show `-`, and the total says how many positions it leaves out. That is for good for a commodity future (nothing gives its settlement price), and for a stock contract changed by a bonus or split: only **Reset paper** removes those.
+- **Open orders** on it are cancelled ("the contract expired on ..."), and new ones are refused.
+- **Algos and alerts**: an open leg is closed at the settlement price and its P&L booked; no order is sent for it. Until the price is known the leg waits, `ALGOPNL()` has no value, and an exit closes the other legs and waits for this one. An algo still waiting to enter is stopped if one of its contracts expired. `PNL()` is an error while an expired position has no price, as a sum without it could trip a rule.
+- **Fills saved before this existed** get their contract's details while it is still listed. For one that had expired by then, the contract is read from its Kite trading symbol, and settled only if the exchange's file of that day has it. A commodity's symbol doesn't have the expiry day, so an old commodity option stays *not known*.
 
 ### Zerodha Kite Connect
 
@@ -259,7 +270,7 @@ backend/
   instruments.py   instrument master: search, option chains, F&O list
   hub.py           tick hub: provider threads -> batched websocket pushes (250 ms)
   greeks.py        Black-Scholes price, Greeks, implied volatility
-  paper.py         paper broker (market / limit / SL / SL-M, positions, P&L)
+  paper.py         paper broker (market / limit / SL / SL-M, positions, P&L, settling what expired)
   watchlists.py    watchlists in data/watchlists.json
   batch.py         orders sent together: hedges first, retries, taking back
   baskets.py       baskets in data/baskets.json (shared by the live and paper desks)

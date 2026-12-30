@@ -10,6 +10,7 @@ from __future__ import annotations
 import csv
 import io
 import logging
+import re
 import threading
 import time
 import zipfile
@@ -21,6 +22,7 @@ import requests
 from .config import DATA_DIR
 from .files import read_json, write_json
 from .greeks import IST
+from .instruments import MONTHS
 
 log = logging.getLogger("settle")
 
@@ -28,6 +30,7 @@ FILES = {"NFO": "https://nsearchives.nseindia.com/content/fo/BhavCopy_NSE_FO_0_0
          "BFO": "https://www.bseindia.com/download/Bhavcopy/Derivative/BhavCopy_BSE_FO_0_0_0_{:%Y%m%d}_F_0000.CSV"}
 HEADERS = {"User-Agent": "Mozilla/5.0", "Referer": "https://www.bseindia.com/"}
 RETRY = 300                # seconds before what couldn't be had is asked for again
+LAST = {"NFO": 1, "BFO": 3}  # the weekday (Monday: 0) a month's last contracts expire on
 NEAR = timedelta(days=15)  # a commodity option's future expires at most this long after it
 
 
@@ -38,6 +41,34 @@ def contract(kind: str, strike: Optional[float]) -> str:
 def value(kind: str, strike: Optional[float], und: float) -> float:
     """What one unit of a contract was worth at expiry."""
     return max(und - strike, 0.0) if kind == "CE" else max(strike - und, 0.0) if kind == "PE" else und
+
+
+def from_symbol(symbol: str, names) -> Optional[dict]:
+    """An NFO / BFO contract by its Kite trading symbol: NIFTY26D2226000CE (a weekly one), NIFTY26DEC26000CE or
+    TCS26DECFUT (a month's last one). names: {underlying: exchange}. None if it isn't clear.
+    A month's last expiry is taken for its last Tuesday (BSE: Thursday): only the exchange's file of that day, which
+    has the contract or doesn't, tells that it was."""
+    found = []
+    for n in range(1, len(symbol)):
+        name, rest = symbol[:n], symbol[n:]
+        if names.get(name) not in LAST:
+            continue
+        m = re.fullmatch(r"(\d\d)(?:([A-Z]{3})|([1-9OND])(\d\d))(?:FUT|(\d+(?:\.\d+)?)(CE|PE))", rest)
+        if not m or (m[2] and m[2] not in MONTHS) or (m[3] and not m[6]):
+            continue
+        year = 2000 + int(m[1])
+        try:
+            if m[2]:
+                month = MONTHS[m[2]]
+                end = date(year + month // 12, month % 12 + 1, 1) - timedelta(days=1)
+                expiry = end - timedelta(days=(end.weekday() - LAST[names[name]]) % 7)
+            else:
+                expiry = date(year, "123456789OND".index(m[3]) + 1, int(m[4]))
+        except ValueError:                     # no such day
+            continue
+        found.append({"name": name, "kind": m[6] or "FUT", "strike": float(m[5]) if m[6] else None,
+                      "expiry": expiry.isoformat(), "lot_size": None})
+    return found[0] if len(found) == 1 else None
 
 
 class Settlements:

@@ -98,7 +98,7 @@ class Control:
                 self._refuse_if_exit_met(a)
         a["_prev"] = {}
         a["started"], a["ended"] = _now(), None
-        self.data.subscribe([l["token"] for l in a["legs"]])
+        self.data.subscribe([l["token"] for l in a["legs"] if not self._expired(l)])
         if a["mode"] == "watch":
             how = "checking its rules"
         elif a["state"] == "running":

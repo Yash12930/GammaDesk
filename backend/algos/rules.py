@@ -12,7 +12,7 @@ from .common import FIRES, RULE_SETS, SENDS, _pick_row, _type_text, AlgoError
 class Rules:
     def _leg_refs(self, legs: list) -> list[Optional[str]]:
         """What LEG(1), LEG(2) ... are: each leg's contract now."""
-        insts = [self.data.instruments.get(int(l.get("token") or 0)) for l in legs]
+        insts = [None if self._expired(l) else self.data.instruments.get(int(l.get("token") or 0)) for l in legs]
         return [f"{i.exchange}:{i.symbol}" if i else None for i in insts]
 
     def _rule_value(self, a: dict, key: str, n: int, r: dict, dry: bool = False) -> Optional[bool]:
@@ -122,6 +122,10 @@ class Rules:
         Product: a basket's item its own; an order on one of the legs that leg's; any other order the algo's."""
         actions = r["actions"] if r["then"] == "orders" else self._basket_actions(a, r, label)
         if not actions:
+            return
+        gone = [x["symbol"] for x in actions if r["then"] == "orders" and self._expired(x)]
+        if gone:
+            self._log(a, f"{label}: nothing sent: {', '.join(gone)} expired", "error")
             return
         todo, pos = [], None
         for x in actions:

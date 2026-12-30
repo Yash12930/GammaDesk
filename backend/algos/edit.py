@@ -51,6 +51,7 @@ class Edit:
             out.append({
                 "token": inst.token, "symbol": inst.symbol, "exchange": inst.exchange, "kind": inst.kind,
                 "lot_size": inst.lot_size, "multiplier": inst.multiplier, "side": side, "lots": lots,
+                "name": inst.name, "strike": inst.strike, "expiry": inst.expiry.isoformat() if inst.expiry else None,
                 # the entry order's type (exits are always at market)
                 "order_type": otype, "price": price, "trigger_price": trig,
                 "qty": units if side == "BUY" else -units,

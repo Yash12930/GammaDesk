@@ -1293,6 +1293,25 @@ def test_the_wide_tables(p):
     assert not p.server.get("/api/orders") and not p.server.get("/api/positions")
 
 
+def test_positions_that_expired(p):
+    """Closed at the settlement price; one whose price nobody knows says so, and isn't in the total as 0."""
+    right(p, "positions")
+    hold = lambda **k: p.server.get("/test/hold", qty=65, lot=65, **k)
+    hold(symbol="NIFTY26122226000CE", name="NIFTY", kind="CE", strike=26000, expiry="2026-12-22", price=1)
+    hold(symbol="CRUDEOIL26NOVFUT", name="CRUDEOIL", kind="FUT", expiry="2026-11-18", price=5000)
+    row = lambda s: p.js("(r=>r&&[...r.cells].map(c=>c.innerText.trim()))(T.all('#pos-wide tr').find(r=>r.innerText.includes(%s)))", s)
+    r = p.until(lambda: (p.click("#pos-wide", "Refresh"), row("NIFTY2612"))[1], lambda r: r and "settled 22 Dec 26" in r[0])
+    got = {x["symbol"]: x for x in p.server.get("/api/positions")}
+    done = got["NIFTY26122226000CE"]
+    assert r[2] == "0" and num(r[4]) == done["settled"] and num(r[5]) == pytest.approx(65 * (done["settled"] - 1), abs=.01)
+    u = row("CRUDEOIL")
+    assert "expired 18 Nov 26, settlement price not known" in u[0] and (u[2], u[4], u[5]) == ("+65", "-", "-")
+    assert not p.js("T.all('#pos-wide tr').filter(r=>/expired|settled/.test(r.innerText)).flatMap(r=>[...r.querySelectorAll('button')]).length")
+    assert "(without 1 unpriced)" in p.text("#pos-sum") and num(p.text("#pos-total").split(" (")[0]) == pytest.approx(done["pnl"], abs=.01)
+    p.open(), p.tab("positions")
+    p.until(lambda: p.text("#pos-body"), lambda t: "settlement price not known" in t and "settled 22 Dec 26" in t)
+
+
 def test_the_buttons_of_a_position_and_an_order(p):
     i = buy(p, "NIFTY 26000 PE", "SELL", 2)
     order(p, i, order_type="LIMIT", price=0.05, product="MIS")

@@ -30,7 +30,8 @@ interface Tick {
 
 interface Position {
   symbol: string; exchange: string; token: number; product: string; qty: number; avg_price: number; realised: number; multiplier: number;
-  ltp: number | null; pnl: number;
+  // null: no price. over (paper): the expiry day of its contract is over (token is 0 then); settled: the price it was closed at
+  ltp: number | null; pnl: number | null; expiry?: string | null; over?: boolean; settled?: number | null;
 }
 
 // an ATM leg; with op and price, an LTP leg
@@ -65,7 +66,7 @@ interface LogLine { time: string; msg: string; level: string; notify?: string }
 interface Algo {
   id: string; state: AlgoState; created: number; started: number | null; ended: number | null; name: string; description: string; phone: boolean;
   mode: "enter" | "watch"; product: string; legs: AlgoLeg[]; rules: AlgoRule[]; entry_rules: AlgoRule[]; entry_join: "or" | "and"; exit_join: "or" | "and";
-  log: LogLine[]; orders: object[]; pnl: number; peak: number | null; low: number | null; realised: number; exit_reason: string | null;
+  log: LogLine[]; orders: object[]; pnl: number | null; peak: number | null; low: number | null; realised: number; exit_reason: string | null;
   sending?: string; seq: number;
 }
 

@@ -1,6 +1,6 @@
 // Order ticket, and the Positions / Orders tabs.
 import { api, Feed, emit, showChart, ltpLimit } from "./api.js";
-import { px, int, cls, signed, el, instLabel, toast, flash, icon, isWhole, orderPxProblem, toTick, sideCls } from "./fmt.js";
+import { px, int, cls, signed, el, instLabel, toast, flash, icon, isWhole, orderPxProblem, toTick, sideCls, expiryLabel } from "./fmt.js";
 import { addToAlgo } from "./algos.js";
 import { addToBasket, marginFor, marginShort } from "./baskets.js";
 import { getShown, showButton, signedPx } from "./show.js";
@@ -352,7 +352,7 @@ const posKey = (p) => `${p.token}:${String(p.product || "").toUpperCase()}`;
 function positionActions(p, tok) {
   return [
     ...(tok ? rowButtons(tok, { product: p.product }) : []),
-    p.qty ? el("button", { class: "act w", title: "Exit at market: the open quantity as the broker has it now", disabled: exiting.has(posKey(p)),
+    p.qty && !p.over ? el("button", { class: "act w", title: "Exit at market: the open quantity as the broker has it now", disabled: exiting.has(posKey(p)),
       onclick: (e) => { e.stopPropagation(); exit(p); } }, exiting.has(posKey(p)) ? "Exiting…" : "Exit") : null,
     tok && p.qty ? algoButton(withInst(tok, (i) => addToAlgo(i, { held: true, qty: p.qty, avg_price: p.avg_price }))) : null,
     tok && p.qty ? basketButton(withInst(tok, async (i) => addToBasket([await basketItem(i, p.qty > 0 ? "BUY" : "SELL", Math.abs(p.qty), { product: p.product })],
@@ -360,6 +360,9 @@ function positionActions(p, tok) {
   ];
 }
 
+// paper: what became of a position whose contract expired
+const expiryNote = (p) => (!p.over ? "" : p.settled != null ? `settled ${p.expiry ? expiryLabel(p.expiry) : ""}`.trim()
+  : p.qty ? `expired${p.expiry ? ` ${expiryLabel(p.expiry)}` : ""}, settlement price not known` : "expired");
 const addCells = (tok, c) => { if (!posCells.has(tok)) posCells.set(tok, []); posCells.get(tok).push(c); };
 
 function paintPositions() {
@@ -377,7 +380,8 @@ function paintPositions() {
     const pnl = el("div", { class: `chg num ${cls(p.pnl)}` }, signed(p.pnl));
     const tok = Number(p.token) || 0;
     if (tok) { addCells(tok, { p, ltp, pnl, pnlClass: "chg num" }); toks.push(tok); }
-    const sub = el("span", {}, el("span", { class: sideCls(p.qty) }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "closed"), ` @ ${px(p.avg_price)} · ${p.product}`);
+    const sub = el("span", {}, el("span", { class: sideCls(p.qty) }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "closed"), ` @ ${px(p.avg_price)} · ${p.product}`,
+      p.over ? ` · ${expiryNote(p)}` : "");
     return sideRow(tok, p.symbol, sub, ltp, pnl, positionActions(p, tok));
   }));
   Feed.subscribe(toks);
@@ -387,7 +391,7 @@ function paintPositions() {
 // change of the LTP against the average price (open positions): rupees and %
 function paintChg(c) {
   const p = c.p;
-  const d = p.qty && p.avg_price ? p.ltp - p.avg_price : null;
+  const d = p.qty && p.avg_price && p.ltp != null ? p.ltp - p.avg_price : null;
   const v = d == null ? null : (d / p.avg_price) * 100;
   if (c.chgAbs) {
     c.chgAbs.textContent = signedPx(d, px);
@@ -420,7 +424,8 @@ function paintPositionsWide() {
     paintChg(c);
     if (tok) { addCells(tok, c); toks.push(tok); }
     return el("tr", { class: p.qty ? "" : "closed" },
-      el("td", { class: "l" }, p.symbol, p.exchange ? el("span", { class: "muted exch" }, p.exchange) : null),
+      el("td", { class: "l" }, p.symbol, p.exchange ? el("span", { class: "muted exch" }, p.exchange) : null,
+        p.over ? el("span", { class: "muted exch" }, expiryNote(p)) : null),
       posShown.product ? el("td", { class: "l" }, tag(p.product)) : null,
       el("td", { class: `num ${sideCls(p.qty)}` }, p.qty ? `${p.qty > 0 ? "+" : ""}${int(p.qty)}` : "0"),
       posShown.avg ? el("td", { class: "num" }, p.qty ? px(p.avg_price) : "-") : null,
@@ -462,14 +467,17 @@ export function tradeButtons(token, opts = {}) {
 }
 
 function paintTotal() {
-  const total = positions.reduce((a, p) => a + (p.pnl || 0), 0);
+  // paper: one without a price counts with what it has realised, and is said to be missing
+  const total = positions.reduce((a, p) => a + (p.pnl ?? p.realised ?? 0), 0);
+  const unpriced = positions.filter((p) => p.qty && p.pnl == null).length;
+  const without = unpriced ? ` (without ${unpriced} unpriced)` : "";
   const n = document.getElementById("pos-pnl");  // left: in the tools line
   if (n) {
-    n.textContent = positions.length ? `P&L ${signed(total)}` : "";
+    n.textContent = positions.length ? `P&L ${signed(total)}${without}` : "";
     n.className = `num ${cls(total)}`;
   }
   const t = document.getElementById("pos-total");  // right: total row and summary
-  if (t) { t.textContent = signed(total); t.className = `num ${cls(total)}`; }
+  if (t) { t.textContent = signed(total) + without; t.className = `num ${cls(total)}`; }
   const box = document.getElementById("pos-sum");
   if (!box) return;
   if (!positions.length) { box.replaceChildren(); box.style.display = "none"; return; }
@@ -478,7 +486,7 @@ function paintTotal() {
   const paper = positions.some((p) => p.realised !== undefined);
   const realised = positions.reduce((a, p) => a + (p.realised || 0), 0);
   box.replaceChildren(
-    stat("Total P&L", signed(total), cls(total)),
+    stat("Total P&L", signed(total), cls(total), without || null),
     ...(paper ? [stat("Realised", signed(realised), cls(realised)), stat("Unrealised", signed(total - realised), cls(total - realised))] : []),
     stat("Open positions", String(open)),
     stat("Closed", String(positions.length - open)));

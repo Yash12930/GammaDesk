@@ -399,10 +399,7 @@ def _avg(ctx, a):
 
 @fn("PNL", "PNL([symbol])", "P&L of one position, or of all positions when no symbol is given", "Positions", (0, 1))
 def _pnl(ctx, a):
-    if a:
-        p = ctx.position(ctx.inst(a[0]))
-        return float(p["pnl"]) if p else 0.0
-    return float(sum(p.get("pnl") or 0 for p in ctx.positions()))
+    return ctx.pnl(ctx.inst(a[0]) if a else None)
 
 
 @fn("ALGOPNL", "ALGOPNL()", "This algo's (or alert's) combined P&L: held legs at Kite's P&L column for the contract, its own legs from their fills. Only in an algo's or alert's rules",

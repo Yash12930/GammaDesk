@@ -7,6 +7,45 @@ from .common import EXIT_WAIT, FAILED, FILLED, MAX_EXIT_RETRIES, MISSING, _ids, 
 
 
 class Legs:
+    def _settle_expired(self, a: dict) -> bool:
+        """Paper: an open leg whose contract expired is closed at what it was settled at; nothing is sent for it. Until
+        that is known it stays open without a P&L. False: the algo was stopped, as it hadn't entered yet."""
+        for l in a["legs"]:
+            if "expiry" not in l:  # saved before a leg had it
+                inst = self.data.instruments.get(l["token"])
+                if inst and inst.symbol == l["symbol"]:
+                    l.update(name=inst.name, strike=inst.strike, expiry=inst.expiry.isoformat() if inst.expiry else None)
+        over = [(l, x) for l in a["legs"] if (l["status"] == "open" or (l["status"] == "pending" and not l.get("atm")))
+                and (x := self._expired(l, True))]
+        if over and a["state"] == "waiting":
+            for l, _ in over:
+                l.update(status="unsent" if l["status"] == "pending" else "left", note="expired before entry")
+            self._set_stopped(a, f"{', '.join(l['symbol'] for l, _ in over)} expired before entry. Algo stopped", "error")
+            return False
+        rows = None
+        for l, x in over:
+            if l["status"] != "open":
+                continue
+            px, note = x["price"], "expired: its settlement price isn't known yet"
+            if px is None:
+                if l["note"] != note:
+                    l["note"] = note
+                    self._log(a, f"{l['symbol']} expired; its settlement price isn't known yet", "warn")
+                continue
+            q, got = l["qty"], 0.0
+            if l["entry_price"] is not None:
+                got = (px - l["entry_price"]) * q * l.get("multiplier", 1)
+            if l.get("adopted"):  # its P&L was the position's: booked here as that ended
+                if rows is None:
+                    rows = self.ev.positions(max_age=0)
+                whole = sum(p["realised"] for p in rows if p["symbol"] == l["symbol"] and p["exchange"] == l["exchange"])
+                l.update(adopted=False, booked=whole - got)
+                got = whole
+            a["realised"] += got
+            l.update(status="closed", exit_price=px, exit_qty=q, exit_wait=False, note="expired")
+            self._log(a, f"{l['symbol']} {q:+d} expired, settled at {px:.2f}", notify="fill")
+        return True
+
     def _do_entry(self, a: dict) -> None:
         if not self._settle_atm(a):
             return
@@ -174,7 +213,7 @@ class Legs:
         """Whether this long leg still covers a short leg of the algo on the same underlying."""
         name = lambda x: getattr(self.data.instruments.get(x["token"]), "name", None)
         return l["qty"] > 0 and any(x["qty"] < 0 and x["status"] in ("open", "entering", "exiting") and name(x) == name(l)
-                                    for x in a["legs"] if x is not l)
+                                    and not self._expired(x) for x in a["legs"] if x is not l)
 
     def _hurry_exits(self, a: dict) -> None:
         """An exit order still unfilled after EXIT_WAIT is cancelled, to be sent again; the last try is left to fill."""
@@ -195,7 +234,7 @@ class Legs:
     def _watch_close(self, a: dict, legs: list[dict]) -> None:
         """An alert: no orders, its legs are no longer followed."""
         for l in legs:
-            ltp = self._ltp(l["token"])
+            ltp = self._leg_ltp(l)
             l.update(status="closed", exit_price=ltp, note="followed until the alert ended")
             if ltp is not None and l["entry_price"] is not None:
                 self._book(a, l, (ltp - l["entry_price"]) * l["qty"] * l.get("multiplier", 1))

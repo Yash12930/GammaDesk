@@ -1050,7 +1050,7 @@ async function loadStrategy(s) {
 // ---------- current positions as legs ----------
 async function fromPositions() {
   let pos;
-  try { pos = (await api("/api/positions")).filter((p) => p.qty); } catch (e) { toast(e.message, "err"); return; }
+  try { pos = (await api("/api/positions")).filter((p) => p.qty && p.token); } catch (e) { toast(e.message, "err"); return; }
   const insts = await Promise.all(pos.map((p) => api(`/api/instrument/${p.token}`).catch(() => null)));
   const by = new Map();
   pos.forEach((p, i) => {
