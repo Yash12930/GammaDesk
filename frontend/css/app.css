@@ -34,8 +34,7 @@
   --side-buy: #6fb0ff;
   --scroll: #2a2f38;
   --chart-bg: #0d0f12;
-  --chart-grid: #171a20;   /* candle charts */
-  --plot-grid: #1c2027;    /* canvas charts */
+  --chart-grid: #262b34;
   --mono: ui-monospace, "Cascadia Mono", "JetBrains Mono", Consolas, monospace;
   --hdr: 38px;  /* the header's height */
   --sans: Inter, "Segoe UI", system-ui, -apple-system, sans-serif;
@@ -75,7 +74,6 @@
   --scroll: #c9ced6;
   --chart-bg: #ffffff;
   --chart-grid: #dce0e6;
-  --plot-grid: #dce0e6;
 }
 
 * { box-sizing: border-box; }

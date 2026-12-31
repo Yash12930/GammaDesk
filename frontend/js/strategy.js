@@ -316,7 +316,7 @@ export async function initStrategy() {
     el("span", {}, el("i", { style: `background:${COL_EXPIRY}` }), "At expiry"),
     el("span", { id: "st-legend-t" }, el("i", { style: `background:${COL_TARGET}` }), "Target date (T+0)"),
     el("span", {}, el("i", { style: "background:var(--warn)" }), "Spot"),
-    el("span", {}, el("i", { style: "background:var(--muted)" }), "±1σ / ±2σ to expiry"),
+    el("span", {}, el("i", { style: "background:var(--text)" }), "±1σ / ±2σ to expiry"),
   );
 
   on("chain", (c) => {
@@ -637,19 +637,7 @@ function draw(hoverX = null) {
   const Y = (v) => PAD.t + ((yMax - v) / (yMax - yMin)) * (H - PAD.t - PAD.b);
   a.X = X; a.Y = Y; a.W = W; a.H = H;
 
-  // grid + y ticks
-  ctx.strokeStyle = css("--plot-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
-  for (const v of niceTicks(yMin, yMax, 6)) {
-    ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(W - PAD.r, Y(v)); ctx.stroke();
-    ctx.fillText(compactMoney(v), PAD.l - 8, Y(v));
-  }
-  ctx.textAlign = "center"; ctx.textBaseline = "top";
-  for (const v of niceTicks(x0, x1, 8)) {
-    ctx.beginPath(); ctx.moveTo(X(v), PAD.t); ctx.lineTo(X(v), H - PAD.b); ctx.stroke();
-    ctx.fillText(+v.toFixed(2), X(v), H - PAD.b + 8);
-  }
-
-  // profit / loss fill under the expiry curve
+  // profit / loss fill under the expiry curve, below the grid
   const zero = Y(0);
   const area = new Path2D();
   a.xs.forEach((x, i) => (i ? area.lineTo(X(x), Y(a.yExp[i])) : area.moveTo(X(x), Y(a.yExp[i]))));
@@ -659,6 +647,18 @@ function draw(hoverX = null) {
     ctx.beginPath(); ctx.rect(PAD.l, top, W - PAD.l - PAD.r, bottom - top); ctx.clip();
     ctx.fillStyle = color; ctx.fill(area);
     ctx.restore();
+  }
+
+  // grid + y ticks
+  ctx.strokeStyle = css("--chart-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  for (const v of niceTicks(yMin, yMax, 6)) {
+    ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(W - PAD.r, Y(v)); ctx.stroke();
+    ctx.fillText(compactMoney(v), PAD.l - 8, Y(v));
+  }
+  ctx.textAlign = "center"; ctx.textBaseline = "top";
+  for (const v of niceTicks(x0, x1, 8)) {
+    ctx.beginPath(); ctx.moveTo(X(v), PAD.t); ctx.lineTo(X(v), H - PAD.b); ctx.stroke();
+    ctx.fillText(+v.toFixed(2), X(v), H - PAD.b + 8);
   }
   ctx.strokeStyle = css("--faint"); ctx.beginPath(); ctx.moveTo(PAD.l, zero); ctx.lineTo(W - PAD.r, zero); ctx.stroke();
 
@@ -670,20 +670,24 @@ function draw(hoverX = null) {
   if (!a.over) line(a.yT, COL_TARGET);
   line(a.yExp, COL_EXPIRY);
 
-  // spot + breakevens
-  ctx.strokeStyle = css("--warn"); ctx.setLineDash([4, 4]); ctx.lineWidth = 1;
-  ctx.beginPath(); ctx.moveTo(X(a.S0), PAD.t); ctx.lineTo(X(a.S0), H - PAD.b); ctx.stroke(); ctx.setLineDash([]);
-  ctx.fillStyle = css("--warn"); ctx.textAlign = "center"; ctx.textBaseline = "bottom";
-  ctx.fillText(`${a.over ? "Settled at" : "Spot"} ${fixed(a.S0)}`, X(a.S0), PAD.t + 12);
-  // ±1σ / ±2σ moves to the first expiry
-  ctx.font = "10px Segoe UI, system-ui"; ctx.textBaseline = "top";
+  // spot, and the ±1σ / ±2σ moves to the first expiry: the lines first, then their labels, each on a patch of the background
+  const marks = [{ x: a.S0, top: 0, text: `${a.over ? "Settled at" : "Spot"} ${fixed(a.S0)}`, color: css("--warn"), size: 11, dash: [5, 4] }];
   if (!a.over) for (const k of [1, 2]) for (const sg of [-1, 1]) {
     const x = a.S0 * Math.exp(sg * k * a.sd);
-    if (!(x > x0 && x < x1)) continue;
-    ctx.strokeStyle = alpha(css("--muted"), k === 1 ? 0.8 : 0.5); ctx.setLineDash([2, 4]); ctx.lineWidth = 1;
-    ctx.beginPath(); ctx.moveTo(X(x), PAD.t + 42); ctx.lineTo(X(x), H - PAD.b); ctx.stroke(); ctx.setLineDash([]);
-    ctx.fillStyle = css("--muted"); ctx.fillText(`${sg > 0 ? "+" : "−"}${k}σ ${fixed(x)}`, X(x), PAD.t + (k === 1 ? 16 : 28));  // two rows: they would run into each other
+    if (x > x0 && x < x1) marks.push({ x, top: k === 1 ? 15 : 28, text: `${sg > 0 ? "+" : "−"}${k}σ ${fixed(x)}`, color: css("--text"), size: 10, dash: [3, 3] });  // two rows: they would run into each other
   }
+  ctx.lineWidth = 1.5;
+  for (const m of marks) {
+    ctx.strokeStyle = m.color; ctx.setLineDash(m.dash);
+    ctx.beginPath(); ctx.moveTo(X(m.x), PAD.t + m.top + 14); ctx.lineTo(X(m.x), H - PAD.b); ctx.stroke();
+  }
+  ctx.setLineDash([]); ctx.textAlign = "center"; ctx.textBaseline = "top";
+  const font = (m) => { ctx.font = `${m.size}px Segoe UI, system-ui`; };
+  ctx.fillStyle = css("--chart-bg");
+  for (const m of marks) { font(m); const w = ctx.measureText(m.text).width + 6; ctx.fillRect(X(m.x) - w / 2, PAD.t + m.top, w, 13); }
+  for (const m of marks) { font(m); ctx.fillStyle = m.color; ctx.fillText(m.text, X(m.x), PAD.t + m.top + 1); }
+
+  // breakevens
   ctx.font = "11px Segoe UI, system-ui";
   ctx.fillStyle = css("--text");
   for (const b of a.bes) if (b >= x0 && b <= x1) {
@@ -824,7 +828,7 @@ async function drawPremium(hoverX = null) {
   const X = (t) => PAD.l + ((t - t0) / Math.max(t1 - t0, 60)) * (W - PAD.l - PAD.r);
   const Y = (v) => PAD.t + ((yMax - v) / (yMax - yMin)) * (H - PAD.t - PAD.b);
   res.X = X; res.Y = Y; res.W = W; res.t0 = t0; res.t1 = t1;
-  ctx.strokeStyle = css("--plot-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  ctx.strokeStyle = css("--chart-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
   for (const v of niceTicks(yMin, yMax, 6)) {
     ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(W - PAD.r, Y(v)); ctx.stroke();
     ctx.fillText(fixed(v, 2), PAD.l - 8, Y(v));
