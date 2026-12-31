@@ -1512,13 +1512,13 @@ def test_the_builders_orders(p, st):
     p.answer = False
     st.btn("place")
     said = p.until(lambda: p.dialogs and p.dialogs[-1])
-    assert "Place 4 order(s)?" in said and said.count("LMT") == 4 and "Hedges go first" in said
+    assert "Place 4 order(s)?" in said and said.count("@ MKT") == 4 and "Hedges go first" in said
     p.idle()
     assert not p.server.get("/api/orders")
     p.answer = True
     p.js("(()=>{const b=document.getElementById('st-place');b.click();b.click()})()"), p.toast("all filled")
     o = p.server.get("/api/orders")
-    assert sorted((x["side"], x["symbol"][-2:]) for x in o) == sorted(want) and {(x["qty"], x["order_type"], x["product"]) for x in o} == {(c["lot_size"], "LIMIT", "NRML")}
+    assert sorted((x["side"], x["symbol"][-2:]) for x in o) == sorted(want) and {(x["qty"], x["order_type"], x["product"]) for x in o} == {(c["lot_size"], "MARKET", "NRML")}
     assert [x["side"] for x in reversed(o)] == ["BUY", "BUY", "SELL", "SELL"]
     # a refused sell: the hedges are taken back
     p.server.post("/api/paper/reset")
@@ -1536,7 +1536,7 @@ def test_how_the_builder_prices_an_order(p, st):
     now = num(p.until(lambda: st.rows()[0]["ltp"], lambda v: num(v) != ltp))
     assert st.rows()[0]["entry"] == ltp and st.cards()["p&l at entry"].startswith("+")
     last = lambda: p.server.get("/api/orders")[0] if p.server.get("/api/orders") else {}
-    st.set(0, "lots", "2"), st.btn("place"), p.toast("all filled")
+    p.set("#st-otype", "LTP"), st.set(0, "lots", "2"), st.btn("place"), p.toast("all filled")
     assert (last()["order_type"], last()["qty"]) == ("LIMIT", 130) and last()["price"] == pytest.approx(now, abs=0.2)
     p.server.post("/api/paper/reset")
     p.set("#st-otype", "LIMIT"), st.set(0, "entry", "12.37"), st.btn("place"), p.toast("not filled yet")
