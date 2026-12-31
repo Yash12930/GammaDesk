@@ -1069,6 +1069,9 @@ def _strategy_body(body: StrategyIn) -> dict:
                 ltp = hub.ltp(t)
                 if ltp:
                     leg["mark"] = ltp
+    for leg in s["legs"]:
+        if leg.get("mark") is not None:
+            leg.setdefault("marked", int(time.time()))
     return s
 
 
@@ -1080,6 +1083,8 @@ def _strategy_out(s: dict) -> dict:
     legs = []
     for leg in s["legs"]:
         inst = None
+        if leg.get("mark") is not None and not leg.get("marked") and s.get("saved"):  # saved before the time was kept
+            leg = {**leg, "marked": s["saved"]}
         exp = date.fromisoformat(leg["expiry"])
         if exp < today:
             x = settlements.leg(s["underlying"], leg, exp)

@@ -23,7 +23,7 @@ const volColor = (b) => alpha(b.close >= b.open ? UP : DOWN, 0.35);
 
 // a lightweight-chart's colours, and its candles', from the theme (CSS variables)
 export const themeOptions = () => ({
-  layout: { background: { type: "solid", color: css("--bg") }, textColor: css("--muted") },
+  layout: { background: { type: "solid", color: css("--chart-bg") }, textColor: css("--muted") },
   grid: { vertLines: { color: css("--chart-grid") }, horzLines: { color: css("--chart-grid") } },
   rightPriceScale: { borderColor: css("--border") },
   timeScale: { borderColor: css("--border") },

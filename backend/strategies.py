@@ -60,6 +60,8 @@ def clean_leg(leg: dict) -> dict:
     # the leg's LTP when it was first saved: "since saved" P&L counts from here
     if leg.get("mark") is not None:
         out["mark"] = _num(leg["mark"], "saved price")
+        if leg.get("marked"):  # when that was, epoch seconds
+            out["marked"] = int(_num(leg["marked"], "saved time"))
     # a what-if IV (fraction) the builder prices this leg at instead of the market's
     if leg.get("iv") is not None:
         iv = _num(leg["iv"], "IV")

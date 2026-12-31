@@ -1672,7 +1672,7 @@ def test_saved_strategies(p, st):
     st.set(0, "lots", "1"), st.btn("save"), p.toast('Saved "two"')  # another name: another
     assert [x["name"] for x in p.server.get("/api/strategies")] == ["one", "two"]
     p.server.get("/test/price", name="NIFTY", p=26300)
-    p.until(lambda: st.cards().get("since saved", "+0"), lambda v: num(v) > 100)
+    p.until(lambda: next((v for k, v in st.cards().items() if k.startswith("since 28 dec, 1")), "+0"), lambda v: num(v) > 100)
     # taken up again after a restart, at the entries saved
     p.open(fresh=False)
     st2 = Strategy(p)
@@ -1716,7 +1716,7 @@ def test_an_expired_strategy(p, st):
     p.set("#st-saved", a["id"]), p.until(lambda: len(st.rows()), 2)
     c = p.until(st.cards, lambda c: "final p&l" in c)
     assert num(c["final p&l"]) == pytest.approx(final, abs=1) and num(c["max profit"]) == pytest.approx(65 * 270, abs=1) and c["max loss"] == "Unlimited"
-    assert num(c["since saved"]) == pytest.approx(65 * (280 - sum(worth)), abs=1) and "prob. of profit" not in c and c["breakeven(s)"] == "25730.00 / 26270.00"
+    assert num(next(v for k, v in c.items() if k.startswith("since 28 dec, "))) == pytest.approx(65 * (280 - sum(worth)), abs=1) and "prob. of profit" not in c and c["breakeven(s)"] == "25730.00 / 26270.00"
     assert st.cards("greeks") == {"expired": "22 Dec 26", "settled at": f"{und:.2f}"} and all(r["ltp"].startswith("settled") for r in st.rows())
     p.click("#st-views", "Table")
     assert p.js("T.all('#st-ptable th').map(x=>x.innerText)") == ["Spot", "Chg", "Chg %", "P&L expiry"]

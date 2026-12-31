@@ -241,9 +241,11 @@ function analyse(all = st.legs.filter((l) => l.on), { days = st.days, ivShift = 
   // the move since the strategy was saved: from each leg's LTP then (only legs saved with one)
   const marked = all.filter((l) => l.mark != null && price(l) != null);
   const moved = marked.length ? marked.reduce((t, l) => t + unitsOf(l) * (price(l) - l.mark), 0) : null;
+  const times = marked.map((l) => l.marked).filter(Boolean);
+  const since = times.length ? Math.min(...times) : null;  // the first of them
   // one standard deviation of the move to the first expiry, as a log-return (ATM IV)
   const sd = sigma * Math.sqrt(T);
-  return { S0, xs, yExp, yT, maxP, maxL, bes, pop, premium, g, firstExp, targetMs, nowPnl, booked, moved, sd, legs, r, expMs, ivShift, over: !!over };
+  return { S0, xs, yExp, yT, maxP, maxL, bes, pop, premium, g, firstExp, targetMs, nowPnl, booked, moved, since, sd, legs, r, expMs, ivShift, over: !!over };
 }
 
 const unpricedLegs = (legs) => legs.filter((l) => l.on && l.over && l.exit == null);
@@ -549,6 +551,9 @@ const changeStrike = (l, k) => replaceLeg(l, l.kind, l.expiry, k);
 const changeExpiry = (l, e) => replaceLeg(l, l.kind, e, l.strike);
 const changeKind = (l, k) => replaceLeg(l, k, l.expiry, l.strike ?? (st.chains.get(l.expiry) || {}).atm);
 
+// epoch seconds -> "28 Dec, 11:00" (IST)
+const dayTime = (ts) => new Date(ts * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" });
+
 function sumCard(k, v, c = "") {
   return el("div", {}, el("div", { class: "k" }, k), el("div", { class: `v num ${c}` }, v));
 }
@@ -576,7 +581,7 @@ function renderSummary(a) {
     sumCard("Breakeven(s)", be),
     ...(a.over ? [] : [sumCard("Prob. of profit", `${(a.pop * 100).toFixed(2)}%`)]),
     el("div", { title: `From each leg's Entry price, as if traded there: ${a.over ? "at settlement" : "open legs at LTP, closed legs at exit"}` }, sumCard(a.over ? "Final P&L" : "P&L at entry", signed(a.nowPnl), a.nowPnl >= 0 ? "up" : "down")),
-    ...(a.moved != null ? [el("div", { title: "From each leg's LTP when first saved: open legs at LTP, closed legs at exit" }, sumCard("Since saved", signed(a.moved), a.moved >= 0 ? "up" : "down"))] : []),
+    ...(a.moved != null ? [el("div", { title: "From each leg's LTP when first saved: open legs at LTP, closed legs at exit" }, sumCard(a.since ? `Since ${dayTime(a.since)}` : "Since saved", signed(a.moved), a.moved >= 0 ? "up" : "down"))] : []),
     ...(a.booked ? [sumCard("Booked (closed legs)", signed(a.booked), a.booked >= 0 ? "up" : "down")] : []),
     ...unpriced,
   );
@@ -633,7 +638,7 @@ function draw(hoverX = null) {
   a.X = X; a.Y = Y; a.W = W; a.H = H;
 
   // grid + y ticks
-  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  ctx.strokeStyle = css("--plot-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
   for (const v of niceTicks(yMin, yMax, 6)) {
     ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(W - PAD.r, Y(v)); ctx.stroke();
     ctx.fillText(compactMoney(v), PAD.l - 8, Y(v));
@@ -819,7 +824,7 @@ async function drawPremium(hoverX = null) {
   const X = (t) => PAD.l + ((t - t0) / Math.max(t1 - t0, 60)) * (W - PAD.l - PAD.r);
   const Y = (v) => PAD.t + ((yMax - v) / (yMax - yMin)) * (H - PAD.t - PAD.b);
   res.X = X; res.Y = Y; res.W = W; res.t0 = t0; res.t1 = t1;
-  ctx.strokeStyle = css("--line"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
+  ctx.strokeStyle = css("--plot-grid"); ctx.fillStyle = css("--muted"); ctx.lineWidth = 1; ctx.textAlign = "right"; ctx.textBaseline = "middle";
   for (const v of niceTicks(yMin, yMax, 6)) {
     ctx.beginPath(); ctx.moveTo(PAD.l, Y(v)); ctx.lineTo(W - PAD.r, Y(v)); ctx.stroke();
     ctx.fillText(fixed(v, 2), PAD.l - 8, Y(v));
@@ -965,7 +970,8 @@ function fillSaved() {
 
 const specOf = (l) => ({ on: l.on, side: l.side, kind: l.kind, expiry: l.expiry, strike: l.strike, lots: l.lots, entry: l.entry,
   exit: l.settled ? null : l.exit ?? null, iv: l.ivOver ?? null, lot_size: l.over ? l.lot : l.lot || lotSize(), multiplier: l.over ? l.mult : mult(),
-  mark: l.mark ?? (isOpen(l) ? ltpOf(l) ?? null : null) });  // first saved: at the LTP shown
+  mark: l.mark ?? (isOpen(l) ? ltpOf(l) ?? null : null),  // first saved: at the LTP shown
+  marked: l.mark != null ? l.marked ?? null : null });  // none: the server's time now
 
 async function saveStrategy() {
   if (!st.legs.length) { toast("No legs to save", "err"); return; }
@@ -977,7 +983,7 @@ async function saveStrategy() {
     const s = cur && body.name === cur.name
       ? await api(`/api/strategies/${cur.id}`, { method: "PUT", body })
       : await api("/api/strategies", { method: "POST", body });
-    s.legs.forEach((x, j) => { if (st.legs[j]) st.legs[j].mark = x.mark ?? null; });  // marked at LTP by the server
+    s.legs.forEach((x, j) => { if (st.legs[j]) Object.assign(st.legs[j], { mark: x.mark ?? null, marked: x.marked ?? null }); });  // marked at LTP by the server
     const i = st.saved.findIndex((x) => x.id === s.id);
     if (i >= 0) st.saved[i] = s; else st.saved.push(s);
     draw();
@@ -1004,13 +1010,13 @@ async function deleteStrategy() {
 async function legFromSpec(x) {
   if (x.over) {
     return { id: nextId++, on: x.on !== false, side: x.side, kind: x.kind, expiry: x.expiry, strike: x.strike, lots: x.lots, entry: x.entry, token: null,
-      symbol: `${st.underlying} ${expiryLabel(x.expiry)} ${x.kind === "FUT" ? "" : `${x.strike} `}${x.kind}`, iv: null, ivOver: x.iv ?? null, mark: x.mark ?? null,
+      symbol: `${st.underlying} ${expiryLabel(x.expiry)} ${x.kind === "FUT" ? "" : `${x.strike} `}${x.kind}`, iv: null, ivOver: x.iv ?? null, mark: x.mark ?? null, marked: x.marked ?? null,
       lot: x.lot_size, mult: x.multiplier || 1, over: true, exit: x.exit ?? x.settle?.price ?? null, settled: x.exit == null ? x.settle?.und ?? null : null };
   }
   if (!x.token) return null;
   const leg = { id: nextId++, on: x.on !== false, side: x.side, kind: x.kind, expiry: x.expiry, strike: x.kind === "FUT" ? null : x.strike,
     lots: x.lots, entry: x.entry, token: x.token, symbol: x.symbol, iv: null, lot: x.lot_size, tick: 0.05, exit: x.exit ?? null, ivOver: x.iv ?? null,
-    mark: x.mark ?? null };
+    mark: x.mark ?? null, marked: x.marked ?? null };
   if (x.kind === "FUT") {
     try { const i = await api(`/api/instrument/${x.token}`); leg.tick = i.tick_size || 0.05; leg.lot = i.lot_size; } catch { /* as saved */ }
   }
@@ -1173,7 +1179,7 @@ async function openPortfolio() {
       return el("tr", {},
         el("td", { class: "l" }, s.name),
         el("td", { class: "l" }, s.underlying),
-        el("td", { class: "l" }, s.saved ? new Date(s.saved * 1000).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit", hour12: false, timeZone: "Asia/Kolkata" }) : "-"),
+        el("td", { class: "l" }, s.saved ? dayTime(s.saved) : "-"),
         el("td", { class: "num" }, closed || over ? [[open, "open"], [closed, "closed"], [over, "expired"]].filter(([n]) => n).map((x) => x.join(" ")).join(" · ") : `${open}`),
         val(p?.booked), val(p?.pnl, p?.missing),
         !p ? val(null) : !marked ? el("td", { class: "num muted", title: "Saved before saved prices were kept: save it again to start" }, "-")

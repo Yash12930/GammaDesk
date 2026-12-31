@@ -300,11 +300,15 @@ def test_saved_strategies_and_their_pnl(w, client):
     leg = {"side": "SELL", "kind": "CE", "expiry": "2026-12-29", "strike": 26000, "lots": 2, "entry": 100}
     s = client.post("/api/strategies", json={"name": "s", "underlying": "NIFTY", "legs": [leg, {**leg, "exit": 90}, {**leg, "expiry": "2026-01-01"}, {**leg, "on": False}]}).json()
     assert s["legs"][0]["mark"] == 110 and s["legs"][0]["symbol"] == o.symbol and s["legs"][2]["token"] is None
+    at = s["legs"][0]["marked"]
+    assert abs(at - s["saved"]) <= 1 and "marked" not in s["legs"][1]
     w.price(o, 120)
     p = client.get("/api/strategies/pnl").json()[s["id"]]
     assert p["booked"] == 1300 and p["pnl"] == 1300 - 2600 and p["open"] == 1 and p["missing"] == 1
     u = f"/api/strategies/{s['id']}"
     assert client.put(u, json={"underlying": "NIFTY", "legs": s["legs"]}).json()["legs"][0]["mark"] == 110  # saved again: the first mark stays
+    legs = [{**s["legs"][0], "marked": at - 5000}, {**s["legs"][0], "marked": None}]  # and its time; one new gets the time now
+    assert [x["marked"] - at for x in client.put(u, json={"underlying": "NIFTY", "legs": legs}).json()["legs"]] == [-5000, pytest.approx(0, abs=5)]
     assert client.put(u, json={"underlying": "NIFTY", "legs": []}).status_code == 400 and client.delete(u).status_code == 200 and client.delete(u).status_code == 404
 
 

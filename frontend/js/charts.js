@@ -6,7 +6,7 @@ import { css, onTheme } from "./theme.js";
 export const PALETTE = ["#338ced", "#e76624", "#00a888", "#d28e05"]; // fixed order; checked against the dark panel
 let INK, MUTED, GRID, AXIS, SURFACE, HOVER;  // from the theme's CSS variables
 function readTheme() {
-  INK = css("--text"); MUTED = css("--muted"); GRID = css("--line"); AXIS = css("--faint");
+  INK = css("--text"); MUTED = css("--muted"); GRID = css("--plot-grid"); AXIS = css("--faint");
   SURFACE = css("--panel"); HOVER = css("--row-hover");
 }
 readTheme();
