@@ -16,6 +16,13 @@ test("order types as text", () => {
   eq(T.typeCounts([{ order_type: "MARKET" }, { order_type: "LIMIT", price: 5 }, { order_type: "MARKET" }]), "2 MKT, 1 LMT"); eq(T.typeCounts([]), "");
 });
 
+test("a formula once a leg is removed", () => {
+  const was = "LTP(LEG(1))+LEGGAIN( 3 )>1 AND LEGSTOPLOSS(2, 10) AND legtrailstop(3, 5, 1) AND ATM(NIFTY, 2)>3";
+  eq(T.withoutLeg(was, 1), "LTP(LEG(1))+LEGGAIN(2)>1 AND LEGSTOPLOSS(0, 10) AND legtrailstop(2, 5, 1) AND ATM(NIFTY, 2)>3");
+  for (const f of ["ALGOPNL()>1", "stoploss(5)", "TRAILSTOP(5)"]) assert.ok(T.LEGS_PNL.test(f), f);
+  for (const f of ["LEGSTOPLOSS(1, 5)", "PNL()>1", "FALLFROMTOP(NIFTY, 5)"]) assert.ok(!T.LEGS_PNL.test(f), f);
+});
+
 test("ATM and LTP legs as text", () => {
   eq(T.atmText(atm()), "NIFTY ATM CE"); eq(T.atmText(atm({ steps: 2 })), "NIFTY ATM+2 CE"); eq(T.atmText(atm({ steps: -3, kind: "PE" })), "NIFTY ATM-3 PE");
   eq(T.atmText(atm({ op: ">=", price: 100 })), "NIFTY CE LTP >= 100");

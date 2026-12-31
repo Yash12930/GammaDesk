@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from typing import Optional
 
+from .common import ACTIVE
+
 
 class Pnl:
     def _ltp(self, token: int) -> Optional[float]:
@@ -83,11 +85,46 @@ class Pnl:
         return self._pnl(a)
 
     def _set_vars(self, a: dict) -> None:
-        """What ALGOPNL() / ALGOPEAK() see in this algo's formulas (None while a price is missing)."""
+        """What ALGOPNL(), TOP(), LEGGAIN() ... see in this algo's formulas (None while a price is missing). What a rule trails
+        is followed here too, also while another part of its formula has an error or isn't worked out."""
         pnl = self._pnl_complete(a)
         peak = a.get("peak")
+        marks = a.setdefault("marks", {})
         self.ev.algo_vars[a["id"]] = {"pnl": pnl, "peak": None if pnl is None else max(pnl, peak) if peak is not None else pnl,
-                                      "legs": self._leg_refs(a["legs"])}
+                                      "legs": self._leg_refs(a["legs"]), "gains": [self._leg_gain(a, l) for l in a["legs"]], "marks": marks}
+        if a["state"] not in ACTIVE:
+            return
+        for k, m in list(marks.items()):
+            if m["token"] is not None:
+                now = self._ltp(m["token"])
+            else:
+                r = self.ev.test(k, f"{a['id']}:mark:{k}")
+                now = float(r["value"]) if r["ok"] and isinstance(r["value"], (int, float)) else None
+            if now is not None:
+                m.update(now=now, high=max(m["high"], now), low=min(m["low"], now))
+
+    def _leg_gain(self, a: dict, l: dict) -> Optional[dict]:
+        """What a leg has gained since its entry price, in points, and the most it had; None while it has no price. The best
+        price is kept with the leg."""
+        entry, sign = l.get("entry_price"), 1 if l["qty"] > 0 else -1
+        if l["status"] not in ("open", "exiting"):
+            done = l["status"] == "closed" and entry is not None and l.get("exit_price") is not None
+            return {"open": False, "entry": entry or 0.0, "now": (l["exit_price"] - entry) * (1 if l.get("exit_qty", l["qty"]) > 0 else -1) if done else 0.0, "peak": 0.0}
+        ltp = self._leg_ltp(l)
+        if entry is None or ltp is None:
+            return None
+        best = l.get("best")
+        best = ltp if best is None else max(best, ltp) if sign > 0 else min(best, ltp)
+        if a["state"] in ACTIVE:
+            l["best"] = best
+        return {"open": l["status"] == "open", "entry": entry, "now": (ltp - entry) * sign, "peak": (best - entry) * sign}
+
+    @staticmethod
+    def _reset_marks(a: dict) -> None:
+        """Tops, bottoms and the legs' best prices begin again: at Start, and at entry (the exit rules' are since then)."""
+        a["marks"] = {}
+        for l in a["legs"]:
+            l.pop("best", None)
 
     def _mark_pnl(self, a: dict) -> None:
         pnl = a["pnl"] = self._pnl(a)

@@ -3,7 +3,8 @@
 Supported: numbers, "strings", TRUE/FALSE, cell refs (A1), ranges (A1:B5), function calls,
 + - * / ^ & (concat), = <> < > <= >= comparisons, unary minus and postfix %.
 Text needs no quotes where a function takes a name, an interval or a choice (LTP(NIFTY FUT), SMA(NIFTY, 15m, 20)), nor
-does a clock time (15:15) or a date (2026-12-29). Quoted, all mean the same.
+does a clock time (15:15) or a date (2026-12-29). Quoted, all mean the same. Where a function takes anything (TOP(NIFTY),
+TOP(PNL())), a text is an instrument and the rest is a formula.
 """
 from __future__ import annotations
 
@@ -105,12 +106,13 @@ def tokenize(src: str, at: list[int] | None = None) -> list[tuple[str, Any]]:
 # -- parser (precedence climbing) -------------------------------------------------
 # AST nodes: ("num", v) ("str", s) ("bool", b) ("cell", addr) ("range", a, b)
 #            ("call", NAME, [args], site) ("bin", op, l, r) ("neg", x) ("pct", x)
+#            ("any", x, text): an argument that may be an instrument or a formula, with the formula as typed
 COMPARE = ("=", "<>", "<", ">", "<=", ">=")
 
 
 class Parser:
-    def __init__(self, src: str, is_text=lambda fn, n: False) -> None:
-        self.src, self.at, self.is_text = src, [], is_text
+    def __init__(self, src: str, text_kind=lambda fn, n: "") -> None:
+        self.src, self.at, self.text_kind = src, [], text_kind
         self.toks = tokenize(src, self.at)
         self.i = 0
         self.sites = 0  # numbering of call sites, used by stateful functions like CROSSUP
@@ -183,16 +185,17 @@ class Parser:
         return node
 
     def arg(self, fn: str, n: int):
-        """One argument. Where the function takes text, all of it up to the , or ) is that text, unless it is quoted,
-        in brackets or a function."""
-        first = self.peek()
-        if (not self.is_text(fn, n) or first[0] in ("str", "end") or first in (("op", "("), ("op", ")"), ("op", ","))
-                or (first[0] == "name" and self.peek(1) == ("op", "("))):
-            return self.compare()
-        start = self.at[self.i]
-        while self.peek()[0] != "end" and self.peek() not in (("op", "("), ("op", ")"), ("op", ",")):
-            self.take()
-        return ("str", self.src[start:self.at[self.i]].strip())
+        """One argument. Where the function takes text, all of it up to the , or ) is that text, unless it is quoted or
+        has a bracket: then it is a formula."""
+        kind, first, start = self.text_kind(fn, n), self.peek(), self.i
+        if kind and first[0] not in ("str", "end"):
+            while self.peek()[0] != "end" and self.peek() not in (("op", "("), ("op", ")"), ("op", ",")):
+                self.take()
+            if self.i > start and self.peek() != ("op", "("):
+                return ("str", self.src[self.at[start]:self.at[self.i]].strip())
+            self.i = start
+        node = self.compare()
+        return ("any", node, " ".join(self.src[self.at[start]:self.at[self.i]].split())) if kind == "any" and node[0] != "str" else node
 
     def primary(self):
         kind, val = self.take()
@@ -235,10 +238,10 @@ class Parser:
         raise SheetError("#SYNTAX!", f"unexpected '{val}'")
 
 
-def parse_formula(src: str, is_text=lambda fn, n: False):
-    """src without the leading '='. is_text(function, n): whether its n-th argument (from 0) is a text."""
+def parse_formula(src: str, text_kind=lambda fn, n: ""):
+    """src without the leading '='. text_kind(function, n): what text its n-th argument (from 0) is, "" when it isn't one."""
     try:
-        return Parser(src, is_text).parse()
+        return Parser(src, text_kind).parse()
     except RecursionError:
         raise SheetError("#SYNTAX!", "formula is nested too deep") from None
 
@@ -255,7 +258,7 @@ def refs(node) -> set[str]:
             out |= refs(a)
     elif node[0] == "bin":
         out |= refs(node[2]) | refs(node[3])
-    elif node[0] in ("neg", "pct"):
+    elif node[0] in ("neg", "pct", "any"):
         out |= refs(node[1])
     return out
 

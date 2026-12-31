@@ -1,6 +1,7 @@
 """What the page sends, checked; create, update, delete, and trying out a formula."""
 from __future__ import annotations
 
+import copy
 import uuid
 from typing import Optional
 
@@ -147,7 +148,7 @@ class Edit:
         a = dict(old) if old else {
             "id": uuid.uuid4().hex[:8], "state": "draft", "created": _now(), "legs": [], "log": [],
             "pnl": 0.0, "peak": None, "low": None, "realised": 0.0, "exit_reason": None, "started": None, "ended": None,
-            "_prev": {},
+            "marks": {}, "_prev": {},
         }
         migrate(a)
         a["name"] = str(body.get("name") or a.get("name") or "Algo")[:60]
@@ -241,9 +242,11 @@ class Edit:
             key = a["id"] if a else "preview"
             if a and (a["state"] in ACTIVE or any(l["status"] == "open" for l in a["legs"])):
                 self._set_vars(a)
+                self.ev.algo_vars[key]["marks"] = copy.deepcopy(a["marks"])  # a test begins no top or bottom of its own
             elif a or legs is not None:
                 pnl = self._preview_pnl(legs if legs is not None else a["legs"], mode or (a["mode"] if a else "enter"))
-                self.ev.algo_vars[key] = {"pnl": pnl, "peak": pnl, "legs": self._leg_refs(legs if legs is not None else a["legs"])}
+                self.ev.algo_vars[key] = {"pnl": pnl, "peak": pnl, "legs": self._leg_refs(legs if legs is not None else a["legs"]), "marks": {},
+                                          "gains": [{"open": False, "entry": 0.0, "now": 0.0, "peak": 0.0} for _ in (legs if legs is not None else a["legs"])]}
             else:  # not in an algo: none left over from an earlier test
                 self.ev.algo_vars.pop(key, None)
             res = self.ev.test(expr, f"{key}:test")

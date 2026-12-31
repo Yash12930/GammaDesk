@@ -26,6 +26,7 @@ def migrate(a: dict) -> list[str]:
                     l["status"] = "closed"
     a.setdefault("entry_rules", [])
     a.setdefault("orders", [])
+    a.setdefault("marks", {})
     a.setdefault("entry_join", "or")
     a.setdefault("exit_join", "or")
     en, ex = a.pop("entry", None) or {}, a.pop("exits", None) or {}

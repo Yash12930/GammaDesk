@@ -3,11 +3,11 @@ import pytest
 
 from backend.expr.formula import (SheetError, clock_seconds, compare, expand_range, literal, make_addr, parse_addr, parse_formula, refs,
                                   rule_bool, to_bool, to_num, to_str, valid_addr)
-from backend.expr.functions import FUNCS, is_text, params, reference
+from backend.expr.functions import FUNCS, params, reference, text_kind
 
 
 def P(s):
-    return parse_formula(s, is_text)
+    return parse_formula(s, text_kind)
 
 
 @pytest.fixture
@@ -59,10 +59,16 @@ def test_very_deep_nesting_is_an_error_not_a_crash(calc):
     ("LTP(IF(TRUE,FUT(NIFTY),FUT(NIFTY,1)))>1", 'LTP(IF(TRUE,FUT("NIFTY"),FUT("NIFTY",1)))>1'), ('LTP("NIFTY"&" FUT")>1', 'LTP(("NIFTY"&" FUT"))>1'),
     ("TIME()>=9:20", 'TIME()>="9:20"'), ("TODAY()=2026-12-29", 'TODAY()="2026-12-29"'), ("CROSSUP(LTP(NIFTY),26500,)", 'CROSSUP(LTP("NIFTY"),26500)'),
     ("LTP(MAX)>1", 'LTP("MAX")>1'), ("LTP(A1)>1", 'LTP("A1")>1'), ("CANDLE(NIFTY,1D,high,1)", 'CANDLE("NIFTY","1D","high",1)'),
-    ("OPT(NIFTY, ATM(NIFTY), CE)", 'OPT("NIFTY", ATM("NIFTY"), "CE")'),
+    ("OPT(NIFTY, ATM(NIFTY), CE)", 'OPT("NIFTY", ATM("NIFTY"), "CE")'), ("TOP(BAJAJ-AUTO)>1", 'TOP("BAJAJ-AUTO")>1'), ("TOP(LEG(1))>1", "TOP( LEG(1) )>1"),
 ])
 def test_the_same_with_and_without_quotes(bare, quoted):
     assert P(bare) == P(quoted)
+
+
+def test_an_input_for_anything_is_an_instrument_or_a_formula():
+    assert P("TOP(M&M)")[2] == [("str", "M&M")]
+    assert P("TOP(-LTP(M&M) +  2)")[2] == [("any", ("bin", "+", ("neg", ("call", "LTP", [("str", "M&M")], 0)), ("num", 2.0)), "-LTP(M&M) + 2")]
+    assert error(P, "TOP(NIFTY-LTP(TCS))") == "#NAME?" and error(P, "TOP()+") == "#SYNTAX!"
 
 
 def test_every_function_describes_its_arguments():

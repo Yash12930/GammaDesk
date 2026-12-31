@@ -2,7 +2,7 @@
 import { ltpLimit, api } from "../api.js";
 import { toast, instLabel, int, isWhole, orderPxProblem } from "../fmt.js";
 import { showPanel } from "../layout.js";
-import { newRule, legsEditable, twice, legText, actionProblem, ACTIVE, legBody, toForm } from "./text.js";
+import { newRule, legsEditable, twice, legText, actionProblem, ACTIVE, legBody, toForm, LEG_REF } from "./text.js";
 
 /** @param {Ui} ui @returns {FormPart} */
 export function formPart(ui) {
@@ -86,7 +86,7 @@ export function formPart(ui) {
       const label = key === "entry_rules" ? "Entry rule" : f.mode === "watch" ? "Rule" : "Exit rule";
       f[key].forEach((r, n) => {
         if (!isWhole(r.times) || Number(r.times) > 100) out.push(`${label} ${n + 1}: fire 1 to 100 times`);
-        if (/\bLEG\(0\)/i.test(r.when)) out.push(`${label} ${n + 1}: LEG(0) is a leg that was removed`);
+        if ([...r.when.matchAll(LEG_REF)].some((m) => Number(m[2]) === 0)) out.push(`${label} ${n + 1}: leg 0 in the formula is a leg that was removed`);
         if (r.then === "orders") r.actions.forEach((x) => { const p = actionProblem(x); if (p) out.push(`${label} ${n + 1} ${x.symbol || "order"}: ${p}`); });
       });
     }

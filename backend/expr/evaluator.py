@@ -14,7 +14,7 @@ from ..greeks import IST
 from ..models import Instrument
 from . import bars
 from .formula import SheetError, compare, literal, parse_formula, to_bool, to_num, to_str
-from .functions import FUNCS, LAZY, is_text
+from .functions import FUNCS, LAZY, text_kind
 
 log = logging.getLogger("expr")
 
@@ -25,6 +25,12 @@ CIRCUIT_REFRESH_S, CIRCUIT_MAX_S = 60, 600  # circuit limits come in quotes only
 LOADING = "#LOADING"
 
 ExprError = SheetError
+
+
+class Value(float):
+    """What a formula came to where a function takes an instrument or a formula, and that formula."""
+
+    text: str
 
 
 class Ctx:
@@ -55,6 +61,36 @@ class Ctx:
         if not 1 <= n <= len(legs) or not legs[n - 1]:
             raise SheetError("#N/A", f"there is no leg {n}")
         return legs[n - 1]
+
+    def gain(self, n: int) -> dict:
+        """The n-th leg's {open, entry, now, peak}: what it has gained since entry, in points."""
+        self.leg_count(n)
+        g = self.ev.algo_vars[self.owner.split(":")[0]]["gains"][n - 1]
+        if g is None:
+            raise SheetError(LOADING, "waiting for prices")
+        return g
+
+    def leg_count(self, n: int) -> None:
+        gains = (self.ev.algo_vars.get(self.owner.split(":")[0]) or {}).get("gains")
+        if gains is None:
+            raise SheetError("#N/A", "only in an algo's rules")
+        if not 1 <= n <= len(gains):
+            raise SheetError("#N/A", f"there is no leg {n}")
+
+    def mark(self, what: Any) -> dict:
+        """The first, highest and lowest value of anything since the algo began checking this list of rules, and its value
+        now: an instrument's price, or a formula's. The algo keeps them (its "marks"), so they outlast a restart."""
+        marks = (self.ev.algo_vars.get(self.owner.split(":")[0]) or {}).get("marks")
+        if marks is None:
+            raise SheetError("#N/A", "only in an algo's rules")
+        if isinstance(what, Value):
+            key, token, now = what.text, None, float(what)
+        else:
+            inst = self.inst(what)
+            key, token, now = f"{inst.exchange}:{inst.symbol}", inst.token, float(self.tick(inst)["ltp"])
+        m = marks.setdefault(key, {"token": token, "start": now, "high": now, "low": now})
+        m.update(now=now, high=max(m["high"], now), low=min(m["low"], now))
+        return dict(m)
 
     def inst(self, v: Any) -> Instrument:
         return self.ev.resolve(v)
@@ -93,7 +129,7 @@ class Evaluator:
         self._last_rest = 0.0
         self._positions: list[dict] = []
         self._positions_at = 0.0
-        self.algo_vars: dict[str, dict] = {}  # algo id -> {"pnl", "peak", "legs"} for ALGOPNL() / ALGOPEAK() / LEG()
+        self.algo_vars: dict[str, dict] = {}  # algo id -> {"pnl", "peak", "legs", "gains", "marks"}, for the functions of an algo
 
     @property
     def data(self):
@@ -109,7 +145,7 @@ class Evaluator:
             raise SheetError("#VALUE!", "empty expression")
         ast = self._ast_cache.get(src)
         if ast is None:
-            ast = parse_formula(src, is_text)
+            ast = parse_formula(src, text_kind)
             self._ast_cache[src] = ast
         try:
             with self.lock:
@@ -296,6 +332,15 @@ class Evaluator:
             return -to_num(self._eval(node[1], owner))
         if kind == "pct":
             return to_num(self._eval(node[1], owner)) / 100
+        if kind == "any":
+            v = self._eval(node[1], owner)
+            if isinstance(v, str):
+                return v
+            if isinstance(v, bool) or not isinstance(v, (int, float)):
+                raise SheetError("#VALUE!", f"{node[2]} is not an instrument or a number")
+            out = Value(v)
+            out.text = node[2]
+            return out
         if kind == "bin":
             op = node[1]
             a = self._eval(node[2], owner)

@@ -174,15 +174,22 @@ The **Algos** tab is where you automate entries and exits. An algo is a set of l
 
 | Exit | Formula |
 |---|---|
-| target ₹1,500 | `ALGOPNL() >= 1500` |
-| stop loss ₹800 | `ALGOPNL() <= -800` |
-| trailing: after ₹1,000 profit, ₹300 off the peak | `AND(ALGOPEAK() >= 1000, ALGOPNL() <= ALGOPEAK() - 300)` |
+| target ₹1,500 | `TAKEPROFIT(1500)`, or `ALGOPNL() >= 1500` |
+| stop loss ₹800 | `STOPLOSS(800)`, or `ALGOPNL() <= -800` |
+| trailing: after ₹1,000 profit, ₹300 off the peak | `TRAILSTOP(300, 1000)` |
+| after ₹1,000 profit, back to no profit | `LOCKPROFIT(1000)` |
+| leg 1 lost 30% | `LEGSTOPLOSS(1, 30, percent)` |
+| NIFTY 100 below its top, after a rise of 50 | `FALLFROMTOP(NIFTY, 100, 50)` |
+| all positions' P&L ₹2,000 below its top | `FALLFROMTOP(PNL(), 2000)` |
+| two legs' premium up 20 from the start | `RISEFROMSTART(LTP(LEG(1)) + LTP(LEG(2)), 20)` |
 | at 15:15 | `TIME() >= 15:15` |
 | NIFTY above 26,500 | `LTP(NIFTY) >= 26500` |
 
 A rule must come out TRUE or FALSE: `ALGOPNL() -2000` is an error (#VALUE!), not "non-zero is TRUE". Two clock times compare as times: `TIME() >= 9:20` is TRUE from 09:20:00.
 
 `ALGOPNL()` is the algo's combined P&L: held legs count Kite's P&L column for their contracts; legs the algo opened count from their fills, plus P&L booked by its exits. `ALGOPEAK()` is the highest ALGOPNL() since entry. Beside the P&L the page shows this **Peak** and the **Max loss** (the lowest P&L since entry, 0 if it was never in loss). Both work only in an algo's rules. Before Start, **Test** shows what they would be if it started now: held legs at Kite's P&L column, new trades at 0.
+
+`TOP`, `BOTTOM`, `STARTVALUE`, `RISEFROMSTART`, `FALLFROMSTART`, `FALLFROMTOP` and `RISEFROMBOTTOM` take anything: an instrument (its price) or a formula that gives a number (`PNL()`, `LTP(TCS) - LTP(INFY)`, `RSI(NIFTY, 15m)`). They go by the first, highest and lowest value seen in the engine's checks (one a second): since Start in entry rules and alerts, since entry (the first fill) in exit rules. The algo shows them and saves them, so they outlast a restart, and Resume goes on with them; prices while the algo was stopped or the server was off are not seen.
 
 A function's inputs are typed in the formula or filled in the boxes under it:
 - **Functions**: every function by group; a click inserts it with the cursor inside its brackets, and the first input box is next.
@@ -193,6 +200,7 @@ A function's inputs are typed in the formula or filled in the boxes under it:
 | Group | Functions |
 |---|---|
 | Market data | `LTP OPEN HIGH LOW CLOSE CHG CHGPCT INTRACHG INTRACHGPCT VOLUME ATP LTQ LTT TOTALBUY TOTALSELL OI OIHIGH OILOW UPPERCIRCUIT LOWERCIRCUIT LOTSIZE`; market depth, level 1 (best) to 5: `BID ASK BIDQTY ASKQTY BIDORDERS ASKORDERS`. No value (#N/A) where Kite has none: an index has no quantities or depth, an untraded contract no open, high, low or ATP. Circuit limits are read again every minute |
+| Target & stop | the algo's P&L in ₹: `TAKEPROFIT STOPLOSS TRAILSTOP LOCKPROFIT`; one leg, in points or percent of its entry price: `LEGTAKEPROFIT LEGSTOPLOSS LEGTRAILSTOP LEGGAIN`; anything (an instrument or a formula), in points or percent: `RISEFROMSTART FALLFROMSTART FALLFROMTOP RISEFROMBOTTOM TOP BOTTOM STARTVALUE`. Percent of a value that is 0 or less is an error (#NUM!) |
 | Options | `ATM(und,[steps],[expiry_n])`, `OPT(und,strike,CE/PE,[expiry_n])`, `FUT(und,[n])`, `EXPIRY`, `DTE`, `IV DELTA GAMMA THETA VEGA` |
 | Indicators | `SMA EMA RSI ROC ATR VWAP HHV LLV CANDLE`, all taking an interval: any whole number of `m` `h` `D` `W` `mo` (minutes, hours, days, weeks, months; up to 1440m, 24h, 250D, 52W, 24mo). Ones Kite has no candles for are joined from smaller ones; intraday candles start at the market's open |
 | Signals | `CROSSUP CROSSDOWN ABOVE BELOW LATCH PREV HOLD` |

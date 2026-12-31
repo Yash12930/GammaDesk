@@ -48,6 +48,7 @@ interface AlgoLeg {
   // from Start on
   adjust?: number; adjust_order?: OrderRef; adjusting?: boolean; adjusted?: boolean; adjust_failed?: boolean; booked?: number; adopted?: boolean;
   product?: string; unsent?: boolean; exit_wait?: boolean; part_sent?: boolean; final_pnl?: number;
+  best?: number;  // its best price since entry
   exit_qty?: number; exit_short?: boolean; exit_at?: number; exit_again?: boolean;
   ltp: number | null; pnl: number | null; name: string | null; strike: number | null; expiry: string | null; max_qty: number | null; tick_size: number | null;
 }
@@ -68,6 +69,7 @@ interface Algo {
   mode: "enter" | "watch"; product: string; legs: AlgoLeg[]; rules: AlgoRule[]; entry_rules: AlgoRule[]; entry_join: "or" | "and"; exit_join: "or" | "and";
   log: LogLine[]; orders: object[]; pnl: number | null; peak: number | null; low: number | null; realised: number; exit_reason: string | null;
   sending?: string; seq: number;
+  marks?: Record<string, { token: number | null; start: number; high: number; low: number; now: number }>;  // first, highest and lowest value of what a rule trails; token: null for a formula
 }
 
 interface FnParam { name: string; kind: string; choices: string[]; optional: boolean; default: string; repeats: boolean }

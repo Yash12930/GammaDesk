@@ -3,7 +3,7 @@ import { Feed, api } from "../api.js";
 import { addToBasket, getBaskets, saveBasketEdits, basketDirty } from "../baskets.js";
 import { el, isWhole, isLotQty, int, toast, pxProblem, toTick, cls, signed, sideCls, sideSelect } from "../fmt.js";
 import { underlyings } from "./data.js";
-import { legsEditable, atmText, typeText, LEG_REF, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts, orderProduct } from "./text.js";
+import { legsEditable, atmText, typeText, withoutLeg, atmKey, ORDER_TYPES, needPrice, needTrig, typeCounts, orderProduct } from "./text.js";
 
 /** @param {Ui} ui @returns {LegsPart} */
 export function legsPart(ui) {
@@ -78,7 +78,7 @@ export function legsPart(ui) {
   function removeLeg(f, i) {
     f.legs.splice(i, 1);
     for (const r of [...f.rules, ...f.entry_rules]) {
-      r.when = r.when.replace(LEG_REF, (m, n) => (Number(n) === i + 1 ? "LEG(0)" : Number(n) > i + 1 ? `LEG(${n - 1})` : m));
+      r.when = withoutLeg(r.when, i);
       for (const x of r.actions) {
         if (x.leg === i) Object.assign(x, { leg: null, token: 0, symbol: "" });
         else if (x.leg > i) x.leg -= 1;

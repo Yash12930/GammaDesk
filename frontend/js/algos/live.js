@@ -1,7 +1,7 @@
 // Prices, P&L and states painted onto the page without redrawing it.
 import { api, Feed } from "../api.js";
 import { px, signed, cls, el, sided } from "../fmt.js";
-import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, entryText } from "./text.js";
+import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, LEGS_PNL, entryText } from "./text.js";
 
 /** @param {Ui} ui @returns {LivePart} */
 export function livePart(ui) {
@@ -127,7 +127,7 @@ export function livePart(ui) {
       const known = !f.legs.some((l) => l.held) || A.posQty;  // held legs: wait for the positions
       if (isAlerts) {
         if (!f.rules.length) blocked.push("No rules: add one");
-        else if (!f.legs.length && f.rules.some((r) => /\bALGO(PNL|PEAK)\b/i.test(r.when))) blocked.push("ALGOPNL() / ALGOPEAK() need legs. For your positions without legs: PNL()");
+        else if (!f.legs.length && f.rules.some((r) => LEGS_PNL.test(r.when))) blocked.push("The algo's P&L, target and stops need legs. For your positions without legs: PNL()");
       }
       else if (!f.legs.length) { if (anyRules && !ruleSends) blocked.push("No legs: add legs, or a rule that sends orders or executes a basket"); }
       else if (known && !legSends && !anyRules) blocked.push("Nothing to do: no orders to send and no rules");
@@ -174,6 +174,12 @@ export function livePart(ui) {
       isAlerts ? null : stat("Entry", listText(a.entry_rules || [], a.entry_join), "muted"),
       stat(isAlerts ? "Rules" : "Exit", listText(a.rules || [], a.exit_join), "muted"),
     ].filter(Boolean);
+    // the first, highest and lowest value of what a rule trails: an instrument (EXCHANGE:SYMBOL) or a formula
+    for (const [k, m] of Object.entries(a.marks || {})) {
+      const now = m.token == null ? m.now : Feed.get(m.token)?.ltp;
+      kids.push(el("div", { class: "reason mark" }, `${m.token == null ? k : k.split(":").pop()}: from ${px(m.start)} · top ${px(m.high)} · bottom ${px(m.low)}`
+        + (now != null && a.state !== "done" ? ` · now ${px(now)}, ${px(Math.max(0, m.high - now))} below the top, ${px(Math.max(0, now - m.low))} above the bottom` : "")));
+    }
     const notes = [];
     if (a.state === "waiting") notes.push(entryText(a));
     if (a.exit_reason && ["exiting", "done", "stopped"].includes(a.state)) notes.push(isAlerts ? `Ended: ${a.exit_reason}` : `Exit reason: ${a.exit_reason}`);

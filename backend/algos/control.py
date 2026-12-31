@@ -23,7 +23,7 @@ class Control:
             a = self.get(algo_id)
             if a.get("_busy"):
                 raise AlgoError(BUSY)
-            saved = copy.deepcopy({k: a.get(k) for k in ("legs", "rules", "pnl", "peak", "low", "realised", "state", "orders")})
+            saved = copy.deepcopy({k: a.get(k) for k in ("legs", "rules", "pnl", "peak", "low", "realised", "state", "orders", "marks")})
             try:
                 return self._start(a)
             except AlgoError:
@@ -39,8 +39,8 @@ class Control:
         if a["mode"] == "watch":
             if not xrs:
                 raise AlgoError("add a rule")
-            if not a["legs"] and any(re.search(r"\bALGO(PNL|PEAK)\b", r["when"], re.I) for r in xrs):
-                raise AlgoError("ALGOPNL() and ALGOPEAK() are the P&L of the alert's legs: add legs, or use PNL() for your positions")
+            if not a["legs"] and any(re.search(r"\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b", r["when"], re.I) for r in xrs):
+                raise AlgoError("ALGOPNL(), ALGOPEAK() and the algo's target and stops go by the P&L of the alert's legs: add legs, or use PNL() for your positions")
         elif not a["legs"] and not any(r["then"] in SENDS for r in ers + xrs):
             raise AlgoError("add legs, or a rule that sends orders or executes a basket")
         open_legs = [l for l in a["legs"] if l["status"] == "open"]
@@ -48,6 +48,7 @@ class Control:
         entered = any(l.get("entry_order") or l.get("adjust_order") for l in a["legs"])
         resuming = a["mode"] == "enter" and a["state"] == "stopped" and open_legs and entered
         if not resuming:  # ATM legs: from the last run's contract back to ATM now
+            self._reset_marks(a)
             for n, l in enumerate(a["legs"]):
                 if l.get("atm"):
                     self._set_contract(a, n, *self.atm_contract(l["atm"]))
@@ -67,6 +68,7 @@ class Control:
                     r.update(fired=0, armed=True, now=None, error=None)
                     self.ev.reset(f"{a['id']}:{prefix}{n}")
             a["orders"] = []
+            self._reset_marks(a)
         if a["mode"] == "watch":
             self._watch_legs(a)
             first = a["pnl"] if self._pnl_complete(a) is not None else None
@@ -196,6 +198,7 @@ class Control:
                 return
             self._log(a, "Entry: square off" + ("; placing the legs' orders" if a["legs"] else ""))
             a["state"] = "entering"
+            self._reset_marks(a)
             self._do_entry(a)
             self._orders_at = 0
             return
@@ -203,6 +206,7 @@ class Control:
         if a["state"] == "waiting":  # no longer waits for entry: what it holds now is what the exit rules act on
             pnl = self._pnl(a)
             a.update(state="running", pnl=pnl, peak=pnl, low=pnl)
+            self._reset_marks(a)
         res = self._fire(a, "rules", [True] * len(a["rules"]), force=True)
         if res and res.startswith("stop: "):
             self._set_stopped(a, f"{res[6:]}. Open legs are left as they are")

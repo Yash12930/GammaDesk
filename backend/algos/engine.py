@@ -116,6 +116,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
             if why:
                 self._log(a, f"Entry: {why}" + ("; placing the legs' orders" if a["legs"] else ""), notify="condition" if ers else None)
                 a["state"] = "entering"
+                self._reset_marks(a)
                 self._do_entry(a)
                 self._orders_at = 0
             return
@@ -127,6 +128,8 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
             if any(l["status"] == "entering" for l in legs):
                 # an unfilled LIMIT / SL entry doesn't hold up the exit rules: they act on the legs that are open
                 why = self._exit_hit(a)
+                if not any(l["status"] == "open" for l in legs):  # nothing filled yet: a price's top is since the first fill
+                    self._reset_marks(a)
                 if why:
                     self._go_exiting(a, why, f"Exit while entering: {why}", notify="condition")
                 return
@@ -244,6 +247,7 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                          "expiry": inst.expiry.isoformat() if inst and inst.expiry else None,
                          "max_qty": max_order_qty(inst) if inst else None,  # above it: sent in slices
                          "tick_size": (getattr(inst, "tick_size", 0) or 0.05) if inst else None})  # the page checks prices by it
+        v["marks"] = {k: dict(m) for k, m in (a.get("marks") or {}).items()}
         v["legs"], v["seq"] = legs, next(self._seq)  # the page drops a pushed list older than an answer it has had since
         if a["state"] in ("running", "stopped", "exiting") or (a["state"] == "waiting" and any(l["status"] == "open" for l in a["legs"])):
             unknown = any(l["status"] in ("open", "exiting") and self._expired(l) for l in a["legs"])

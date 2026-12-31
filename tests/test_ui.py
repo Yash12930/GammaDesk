@@ -408,6 +408,39 @@ def test_removing_a_leg_renumbers_the_rules(p, both):
     assert a.when() == "LTP(LEG(1))+LTP(LEG(2))>1+0*LTP( LEG(0))>1" and "leg that was removed" in a.block() and len(a.rows()) == 2
 
 
+def test_a_price_followed_from_its_top(p, both):
+    """The page shows what a trailing rule goes by, and the rule fires from it."""
+    a = both.new()
+    if a.noun == "algo":
+        a.add().btn("+ Add exit rule")
+    a.rule("FALLFROMTOP(NIFTY, 100, 50)")
+    assert a.value() == "now: FALSE"
+    a.start(), a.state("running", "active")
+    mark = lambda: p.js("document.querySelector('%s .live .mark')?.innerText" % a.box)
+    p.until(mark, lambda t: t and "top" in t)
+    at = p.server.get("/api/optionchain", underlying="NIFTY")["spot"]
+    p.server.get("/test/price", name="NIFTY", p=at + 200)
+    p.until(mark, lambda t: t and f"top {at + 200:,.2f}" in t and "0.00 below the top" in t)
+    p.server.get("/test/price", name="NIFTY", p=at + 100)
+    a.state("done"), p.until(a.log, lambda t: "FALLFROMTOP(NIFTY, 100, 50)" in t)
+
+
+def test_a_formula_followed_from_its_start(p, both):
+    """The same for any formula: its text, and its value now, which no price feed has."""
+    a = both.new()
+    if a.noun == "algo":
+        a.add().btn("+ Add exit rule")
+    a.rule("RISEFROMSTART(LTP(NIFTY)*2, 100)")
+    a.start(), a.state("running", "active")
+    mark = lambda: p.js("document.querySelector('%s .live .mark')?.innerText" % a.box)
+    at = p.server.get("/api/optionchain", underlying="NIFTY")["spot"]
+    p.until(mark, lambda t: t and t.startswith(f"LTP(NIFTY)*2: from {at * 2:,.2f}"))
+    p.server.get("/test/price", name="NIFTY", p=at - 10)
+    p.until(mark, lambda t: t and f"now {at * 2 - 20:,.2f}, 20.00 below the top" in t)
+    p.server.get("/test/price", name="NIFTY", p=at + 50)
+    a.state("done")
+
+
 # ------------------------------------------------------------------ the formula box
 @pytest.fixture
 def fx(p, both):
@@ -531,6 +564,19 @@ def test_choices_and_repeated_inputs(p, fx):
     for t in ("1=1", "2=2", "3=3"):
         p.type(t), p.key("Enter")
     assert fx.now() == "AND(1=1, 2=2, 3=3, )" and len(fx.boxes()) == 4 and fx.panel.value() == "now: TRUE"  # an empty last input doesn't count
+
+
+def test_an_input_for_anything_takes_a_formula(p, fx):
+    """An instrument from the list, or a function from it: its boxes come next, and it is written inside the first."""
+    fx.cat("Target & stop"), fx.chip("FALLFROMTOP")
+    p.until(fx.hits, lambda h: h and any(x.startswith("PNL(") for x in h) and h[0] == "Leg 1")
+    fx.take("PNL", "PNL(")
+    p.until(fx.now, lambda v: v == "FALLFROMTOP(PNL())")
+    fx.clear(), fx.chip("FALLFROMTOP"), fx.take("NIFTY", "NIFTY"), p.type("100")
+    p.until(fx.now, lambda v: v == "FALLFROMTOP(NIFTY, 100)")
+    fx.clear(), fx.chip("RISEFROMSTART"), p.type("LTP(TCS)+LTP(INFY)"), p.key("Enter"), p.type("30")
+    p.until(fx.now, lambda v: v == "RISEFROMSTART(LTP(TCS)+LTP(INFY), 30)")
+    assert fx.boxes()[:2] == ["instrument or formula=LTP(TCS)+LTP(INFY)", "up from the start=30"]
 
 
 def test_an_old_formula_with_quotes_still_edits(p, fx):

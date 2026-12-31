@@ -27,7 +27,13 @@ export const atmKey = (x) => `${x.name}|${x.kind}|${x.steps}|${x.expiry}|${x.op 
 export const atmText = (x) => x.op ? `${x.name} ${x.kind} LTP ${x.op} ${x.price}` : `${x.name} ATM${x.steps ? `${x.steps > 0 ? "+" : ""}${x.steps}` : ""} ${x.kind}`;
 /** @param {FormLeg} l */
 export const legText = (l) => (l.atm ? atmText(l.atm) : l.symbol);
-export const LEG_REF = /\bLEG\(\s*(\d+)\s*\)/gi;
+// a leg by its number: LEG(1), and the functions of a leg, LEGSTOPLOSS(1, ...)
+export const LEG_REF = /\b(LEG|LEGGAIN|LEGTAKEPROFIT|LEGSTOPLOSS|LEGTRAILSTOP)\(\s*(\d+)\s*(?=[,)])/gi;
+// a formula once leg i (from 0) is removed: the later ones move up, its own is leg 0
+/** @param {string} when @param {number} i */
+export const withoutLeg = (when, i) => when.replace(LEG_REF, (m, f, n) => (Number(n) === i + 1 ? `${f}(0` : Number(n) > i + 1 ? `${f}(${Number(n) - 1}` : m));
+// formulas that go by the P&L of the algo's legs
+export const LEGS_PNL = /\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b/i;
 
 // Square off sets the entry / exit rules TRUE while an Enter algo checks them (as the server's force_options)
 /** @param {Algo} a */
@@ -147,12 +153,16 @@ export function instRef(i) {
 export const OPERATORS = ["+", "-", "*", "/", ">", "<", ">=", "<=", "=", "(", ")", "AND(", "OR(", ","];
 
 // what the boxes call a function's inputs, and what an empty one means
-export const INPUTS = { symbol: ["instrument"], option_symbol: ["option"], underlying: ["underlying"], expiry_n: ["expiry", "0 = nearest"], n: ["number"],
-  "CE|PE": ["CE / PE"], "open|high|low|close|volume": ["value"], back: ["candles back", "0 = current"], steps: ["strikes from ATM", "0"], level: ["depth level", "1 = best"], period: ["period (candles)"] };
+export const INPUTS = { symbol: ["instrument"], anything: ["instrument or formula"], option_symbol: ["option"], underlying: ["underlying"], expiry_n: ["expiry", "0 = nearest"], n: ["number"],
+  "CE|PE": ["CE / PE"], "open|high|low|close|volume": ["value"], back: ["candles back", "0 = current"], steps: ["strikes from ATM", "0"], level: ["depth level", "1 = best"], leg: ["leg number"], "points|percent": ["in", "points"],
+  amount: ["amount (₹)"], trail: ["down from the peak (₹)"], after_profit: ["only after a profit of (₹)", "0 = at once"],
+  reach: ["once profit reaches (₹)"], lock: ["exit when back at (₹)", "0 = no loss"], every: ["then for every further (₹)"], raise_by: ["raise that by (₹)"],
+  gain: ["gain"], loss: ["loss"], drop: ["down from its highest gain"], after_gain: ["only after a gain of", "0 = at once"],
+  up: ["up from the start"], down: ["down from the start"], fall: ["down from the top"], after_rise: ["only after a rise of", "0 = at once"], rise: ["up from the bottom"], after_fall: ["only after a fall of", "0 = at once"], period: ["period (candles)"] };
 
 export const UNITS = [["m", "minutes"], ["h", "hours"], ["D", "days"], ["W", "weeks"], ["mo", "months"]];
 export const intervalText = (n, u) => `${n} ${UNITS.find((x) => x[0] === u)[1].slice(0, Number(n) === 1 ? -1 : undefined)}`;
-export const TEXT_KINDS = ["inst", "underlying", "interval", "choice"];
+export const TEXT_KINDS = ["inst", "underlying", "interval", "choice", "any"];
 
 /** @param {RuleOrder} x */
 export const actionText = (x) => (x.side === "CLOSE" ? "close" : `${x.side} ${int(x.qty || 0)}`)

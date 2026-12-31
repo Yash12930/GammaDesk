@@ -5,6 +5,10 @@ import { callAt, argTexts, callIn, calls } from "../formula.js";
 import { underlyings, functions } from "./data.js";
 import { UNITS, intervalText, instRef, legText, INPUTS, TEXT_KINDS, OPERATORS } from "./text.js";
 
+const VALUE_FNS = ["Market data", "Options", "Indicators", "Positions", "Algo"];
+const FORMULA = /[(]|^\s*-/;  // in an input for anything: a formula, not a name
+const isFormula = (p) => p.kind === "formula" || p.kind === "any";
+
 /** @param {Ui} ui @returns {FormulaBoxPart} */
 export function formulaBoxPart(ui) {
   const { A } = ui;
@@ -30,10 +34,13 @@ export function formulaBoxPart(ui) {
     // an ATM leg goes in as LEG(n), whatever its contract is by then
     const mine = legs.map((l, n) => ({ ref: l.atm ? `LEG(${n + 1})` : instRef(l), label: `Leg ${n + 1}`, note: legText(l) }))
       .filter((h) => !w || h.label.toUpperCase().replace(" ", "").startsWith(w.replace(" ", "")) || h.note.includes(w));
-    if (!w) return mine;
-    const fns = (A.fns || []).filter((f) => ["LEG", "OPT", "FUT"].includes(f.name) && f.name.startsWith(w)).map((f) => ({ fn: f, label: f.sig, note: f.desc }));
+    // an input for anything also takes the functions that give a number
+    const any = p.kind === "any", hit = (f) => ({ fn: f, label: f.sig, note: f.desc });
+    if (!w) return any ? [...mine, ...(A.fns || []).filter((f) => ["PNL", "ALGOPNL", "LTP"].includes(f.name)).map(hit)] : mine;
+    const fns = (A.fns || []).filter((f) => (["LEG", "OPT", "FUT"].includes(f.name) || (any && VALUE_FNS.includes(f.cat))) && f.name.startsWith(w)).map(hit);
+    const exact = any ? fns.filter((h) => h.fn.name === w) : [], more = fns.filter((h) => !exact.includes(h));
     const found = await api(`/api/search?q=${encodeURIComponent(typed.trim())}&limit=20&options=true`);
-    return [...found.map((i) => ({ ref: instRef(i), label: instLabel(i), note: `${i.exchange} · ${i.symbol}` })), ...mine, ...fns];
+    return [...exact, ...found.map((i) => ({ ref: instRef(i), label: instLabel(i), note: `${i.exchange} · ${i.symbol}` })), ...mine, ...more];
   }
 
   function exprBox(obj, key, legs = []) {
@@ -98,7 +105,7 @@ export function formulaBoxPart(ui) {
         fill(n);
         args[n] = v.trim();
         while (args.length && !args[args.length - 1]) args.pop();
-        write(param(n).kind === "formula" && args[n] ? n : -1);
+        write(isFormula(param(n)) && args[n] ? n : -1);
         if (fn.params[0].repeats && n === rows.length - 1 && v.trim()) addRow(n + 1);
       };
       const rows = [];
@@ -119,14 +126,14 @@ export function formulaBoxPart(ui) {
         } else if (p.kind === "choice") {
           ctl = [el("select", { onchange: (e) => set(n, e.target.value), onkeydown: onKey(n) },
             ...["", ...p.choices].map((x) => el("option", { value: x, selected: x.toUpperCase() === val.replace(/"/g, "").toUpperCase() }, x || "-")))];
-        } else if (p.kind === "inst" || p.kind === "underlying") {
-          const f = el("input", { type: "text", value: val.replace(/^"(.*)"$/, "$1"), spellcheck: "false", class: "inst", placeholder: p.kind === "inst" ? "NIFTY, RELIANCE, NIFTY FUT, NIFTY 26000 CE" : "NIFTY" });
+        } else if (["inst", "underlying", "any"].includes(p.kind)) {
+          const f = el("input", { type: "text", value: val.replace(/^"(.*)"$/, "$1"), spellcheck: "false", class: "inst", placeholder: { inst: "NIFTY, RELIANCE, NIFTY FUT, NIFTY 26000 CE", any: "NIFTY, PNL(), LTP(A) + LTP(B)" }[p.kind] || "NIFTY" });
           const list = hitList(f, p, () => f.value, (h) => {
             if (h.fn) { set(n, ""); fill(n); write(n); insertFn(h.fn, 0, true); return; }
             f.value = h.ref; set(n, h.ref); next(n);
           }, () => next(n));
           f.addEventListener("input", () => { set(n, f.value); list.show(); });
-          f.addEventListener("focus", () => { if (!f.value) list.show(); });
+          f.addEventListener("focus", () => { if (isFormula(p)) { fill(n); write(n); } if (!f.value) list.show(); });
           f.addEventListener("keydown", onKey(n));
           ctl = [f, list.node];
         } else {
@@ -152,7 +159,9 @@ export function formulaBoxPart(ui) {
       const shut = () => { seq++; clearTimeout(timer); late = enter = false; hits = []; node.classList.add("hidden"); };
       const mark = () => [...node.children].forEach((x, k) => { x.classList.toggle("on", k === on); if (k === on) x.scrollIntoView({ block: "nearest" }); });
       const show = () => {
-        const mine = ++seq, w = typed();
+        const w = typed();
+        if (p.kind === "any" && FORMULA.test(w)) { shut(); return; }
+        const mine = ++seq;
         late = true; enter = false;
         clearTimeout(timer);
         timer = setTimeout(async () => {
@@ -165,7 +174,7 @@ export function formulaBoxPart(ui) {
             el("code", {}, h.label), el("span", { class: "muted" }, h.note || ""))));
           mark();
           if (enter) { const h = hits[on]; shut(); if (h) take(h); else none(); }
-        }, w.trim() && p.kind === "inst" ? 150 : 0);
+        }, w.trim() && ["inst", "any"].includes(p.kind) ? 150 : 0);
       };
       box.addEventListener("blur", shut);
       box.addEventListener("keydown", (e) => {
@@ -188,6 +197,7 @@ export function formulaBoxPart(ui) {
     const inText = (pos = input.selectionStart) => {
       const c = callIn(input.value, pos), fn = fnOf(c);
       const n = c ? c.args.findIndex((x) => x.s <= pos && pos <= x.e) : -1, p = fn?.params[n];
+      if (p?.kind === "any" && FORMULA.test(input.value.slice(c.args[n].s, pos))) return null;
       return p && TEXT_KINDS.includes(p.kind) ? { c, fn, n, p, s: c.args[n].s, e: c.args[n].e } : null;
     };
     const lists = new Map();

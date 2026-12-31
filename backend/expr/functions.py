@@ -26,29 +26,33 @@ def fn(name: str, sig: str, desc: str, cat: str, nargs: tuple[int, int]):
 
 
 def params(sig: str) -> list[dict]:
-    """What a function takes, from its signature: name, kind (inst | underlying | interval | choice | num | formula),
+    """What a function takes, from its signature: name, kind (inst | underlying | interval | choice | any | num | formula;
+    any: an instrument or a formula),
     choices, whether it is optional, its default, and whether it repeats."""
     out = []
     for p in filter(None, (x.strip() for x in sig[sig.index("(") + 1:-1].split(","))):
         name, _, default = p.strip("[]").partition("=")
-        kind = ("inst" if name in ("symbol", "option_symbol") else name if name in ("underlying", "interval")
+        kind = ("inst" if name in ("symbol", "option_symbol") else "any" if name == "anything" else name if name in ("underlying", "interval")
                 else "choice" if "|" in name else "num" if name in NUMBERS else "formula")
         out.append({"name": name.rstrip("."), "kind": kind, "choices": name.split("|") if kind == "choice" else [],
                     "optional": p[0] == "[", "default": default, "repeats": name.endswith("...")})
     return out
 
 
-NUMBERS = ("strike", "period", "steps", "expiry_n", "n", "back", "seconds", "digits", "decimals", "step", "level")
+NUMBERS = ("strike", "period", "steps", "expiry_n", "n", "back", "seconds", "digits", "decimals", "step", "level",
+           "amount", "trail", "after_profit", "reach", "lock", "every", "raise_by", "leg", "gain", "loss", "drop", "after_gain",
+           "fall", "rise", "after_rise", "after_fall", "up", "down")
 
 
-def is_text(name: str, n: int) -> bool:
-    """Whether a function's n-th argument is a name, an interval or a choice, which need no quotes."""
+def text_kind(name: str, n: int) -> str:
+    """The kind of a function's n-th argument when it can be a name, an interval or a choice, which need no quotes; else ""."""
     spec = FUNCS.get(name)
     if not spec:
-        return False
+        return ""
     if "params" not in spec:
         spec["params"] = params(spec["sig"])
-    return n < len(spec["params"]) and spec["params"][n]["kind"] in ("inst", "underlying", "interval", "choice")
+    kind = spec["params"][n]["kind"] if n < len(spec["params"]) else ""
+    return kind if kind in ("inst", "underlying", "interval", "choice", "any") else ""
 
 
 def flat(args: list) -> list:
@@ -419,6 +423,173 @@ def _leg(ctx, a):
     return ctx.leg(int(to_num(a[0])))
 
 
+# ---------------------------------------------------------------- targets, stop losses, trailing
+STOPS = "Target & stop"
+NEAR = 1e-6  # prices' differences are not exact: 26250.05 - 26150.05 is a hair under 100
+
+
+def _amount(a: list, i: int, what: str, zero: bool = False) -> float:
+    """The i-th input as an amount; one left out is 0. Typed with a minus sign it is refused: which way it goes is the function's."""
+    v = to_num(a[i]) if len(a) > i else 0.0
+    if v < 0 or (not v and not zero):
+        raise SheetError("#VALUE!", f"{what} must be {'0 or more' if zero else 'more than 0'}, without a minus sign")
+    return v
+
+
+def _percent(a: list, i: int) -> bool:
+    unit = to_str(a[i]).strip().lower() if len(a) > i else "points"
+    if unit not in ("points", "percent"):
+        raise SheetError("#VALUE!", "it must be points or percent")
+    return unit == "percent"
+
+
+def _trailed(peak: float, now: float, trail: float, after: float) -> bool:
+    """Down by trail from the peak. after: only once the peak has reached it (0: at once, also if it never was in profit)."""
+    return (not after or peak >= after - NEAR) and peak - now >= trail - NEAR
+
+
+@fn("TAKEPROFIT", "TAKEPROFIT(amount)", "Target: TRUE when this algo's P&L is at this profit (₹) or more", STOPS, (1, 1))
+def _takeprofit(ctx, a):
+    return ctx.algo("pnl") >= _amount(a, 0, "the profit") - NEAR
+
+
+@fn("STOPLOSS", "STOPLOSS(amount)", "Stop loss: TRUE when this algo's loss is this much (₹) or more", STOPS, (1, 1))
+def _stoploss(ctx, a):
+    return -ctx.algo("pnl") >= _amount(a, 0, "the loss") - NEAR
+
+
+@fn("TRAILSTOP", "TRAILSTOP(trail, [after_profit=0])",
+    "Trailing stop / trailing profit: TRUE when this algo's P&L is down this much (₹) from its peak since entry; "
+    "after_profit: only once the P&L has reached it", STOPS, (1, 2))
+def _trailstop(ctx, a):
+    trail, after = _amount(a, 0, "the trail"), _amount(a, 1, "the profit it starts at", True)
+    return _trailed(ctx.algo("peak"), ctx.algo("pnl"), trail, after)
+
+
+@fn("LOCKPROFIT", "LOCKPROFIT(reach, [lock=0], [every], [raise_by])",
+    "Lock profit: once this algo's P&L has reached the first amount (₹), TRUE when it is back at lock (0 = no loss, stop at cost). "
+    "every, raise_by: each further profit of every raises the lock by raise_by", STOPS, (1, 4))
+def _lockprofit(ctx, a):
+    reach, lock = _amount(a, 0, "the profit it starts at"), _amount(a, 1, "the profit to lock", True)
+    every = _amount(a, 2, "every") if len(a) > 2 else 0.0
+    by = _amount(a, 3, "what it is raised by") if len(a) > 3 else every
+    if lock >= reach or by > every:  # it would be TRUE at once
+        raise SheetError("#VALUE!", "the lock must be less than the profit it starts at" if lock >= reach else "the lock can't be raised by more than every")
+    peak, pnl = ctx.algo("peak"), ctx.algo("pnl")
+    if peak < reach - NEAR:
+        return False
+    return pnl <= lock + (math.floor((peak - reach + NEAR) / every) * by if every else 0) + NEAR
+
+
+# anything: an instrument (its LTP) or any formula that gives a number (PNL(), LTP(A) + LTP(B), RSI(NIFTY, 15m) ...)
+SINCE = "since the algo began checking these rules (entry rules, an alert: Start; exit rules: entry)"
+OF = "of an instrument's price or of any formula"
+
+
+@fn("TOP", "TOP(anything)", f"Highest value {OF} {SINCE}", STOPS, (1, 1))
+def _top(ctx, a):
+    return ctx.mark(a[0])["high"]
+
+
+@fn("BOTTOM", "BOTTOM(anything)", f"Lowest value {OF} {SINCE}", STOPS, (1, 1))
+def _bottom(ctx, a):
+    return ctx.mark(a[0])["low"]
+
+
+@fn("STARTVALUE", "STARTVALUE(anything)", f"First value {OF} {SINCE}", STOPS, (1, 1))
+def _startvalue(ctx, a):
+    return ctx.mark(a[0])["start"]
+
+
+def _part(amount: float, of: float, pct: bool) -> float:
+    """An amount, or that percent of a value. A percent of 0 or less (a P&L can be) has no meaning."""
+    if not pct or not amount:
+        return amount
+    if of <= 0:
+        raise SheetError("#NUM!", "percent of a value that is 0 or less: use points")
+    return amount / 100 * of
+
+
+def _moved(ctx, a: list, up: bool) -> bool:
+    """The value is a[1] above (up) or below its first one."""
+    by, pct = _amount(a, 1, "the rise" if up else "the fall"), _percent(a, 2)
+    m = ctx.mark(a[0])
+    return (m["now"] - m["start"]) * (1 if up else -1) >= _part(by, m["start"], pct) - NEAR
+
+
+def _turned(ctx, a: list, up: bool) -> bool:
+    """The value is back by a[1] from its top (up) or bottom, which was at least a[2] away from the first one."""
+    back = _amount(a, 1, "the fall" if up else "the rise")
+    after, pct = _amount(a, 2, "the rise before it" if up else "the fall before it", True), _percent(a, 3)
+    m = ctx.mark(a[0])
+    end, sign = (m["high"], 1) if up else (m["low"], -1)
+    return (end - m["start"]) * sign >= _part(after, m["start"], pct) - NEAR and (end - m["now"]) * sign >= _part(back, end, pct) - NEAR
+
+
+@fn("RISEFROMSTART", "RISEFROMSTART(anything, up, [points|percent=points])",
+    "Target of anything: TRUE when it is up this much from its first value since Start (exit rules: since entry)", STOPS, (2, 3))
+def _risefromstart(ctx, a):
+    return _moved(ctx, a, True)
+
+
+@fn("FALLFROMSTART", "FALLFROMSTART(anything, down, [points|percent=points])",
+    "Stop loss of anything: TRUE when it is down this much from its first value since Start (exit rules: since entry)", STOPS, (2, 3))
+def _fallfromstart(ctx, a):
+    return _moved(ctx, a, False)
+
+
+@fn("FALLFROMTOP", "FALLFROMTOP(anything, fall, [after_rise=0], [points|percent=points])",
+    "Trails anything that rises: TRUE when it is down this much from its top; after_rise: only once the top is that far above the "
+    "first value. The top is the highest since Start (exit rules: since entry)", STOPS, (2, 4))
+def _fallfromtop(ctx, a):
+    return _turned(ctx, a, True)
+
+
+@fn("RISEFROMBOTTOM", "RISEFROMBOTTOM(anything, rise, [after_fall=0], [points|percent=points])",
+    "Trails anything that falls: TRUE when it is up this much from its bottom; after_fall: only once the bottom is that far below "
+    "the first value. The bottom is the lowest since Start (exit rules: since entry)", STOPS, (2, 4))
+def _risefrombottom(ctx, a):
+    return _turned(ctx, a, False)
+
+
+def _leg_stop(ctx, a: list, unit: int) -> tuple[float, float] | None:
+    """A leg's gain now and the highest since its entry, in points or percent of its entry price; None while it isn't open."""
+    g, pct = ctx.gain(int(to_num(a[0]))), _percent(a, unit)
+    if not g["open"]:
+        return None
+    k = 100 / g["entry"] if pct and g["entry"] else 1.0
+    return g["now"] * k, g["peak"] * k
+
+
+@fn("LEGGAIN", "LEGGAIN(leg, [points|percent=points])",
+    "What leg n has gained since its entry price; a sold leg gains as its price falls. 0 before entry, its last value once closed", STOPS, (1, 2))
+def _leggain(ctx, a):
+    g = ctx.gain(int(to_num(a[0])))
+    return g["now"] * (100 / g["entry"] if g["entry"] else 0.0) if _percent(a, 1) else g["now"]
+
+
+@fn("LEGTAKEPROFIT", "LEGTAKEPROFIT(leg, gain, [points|percent=points])",
+    "Target of one leg: TRUE when it has gained this much from its entry price. FALSE while the leg isn't open", STOPS, (2, 3))
+def _legtakeprofit(ctx, a):
+    want, g = _amount(a, 1, "the gain"), _leg_stop(ctx, a, 2)
+    return g is not None and g[0] >= want - NEAR
+
+
+@fn("LEGSTOPLOSS", "LEGSTOPLOSS(leg, loss, [points|percent=points])",
+    "Stop loss of one leg: TRUE when it has lost this much from its entry price. FALSE while the leg isn't open", STOPS, (2, 3))
+def _legstoploss(ctx, a):
+    want, g = _amount(a, 1, "the loss"), _leg_stop(ctx, a, 2)
+    return g is not None and -g[0] >= want - NEAR
+
+
+@fn("LEGTRAILSTOP", "LEGTRAILSTOP(leg, drop, [after_gain=0], [points|percent=points])",
+    "Trailing stop of one leg: TRUE when its gain is down this much from its highest since entry; after_gain: only once it has "
+    "gained that. FALSE while the leg isn't open", STOPS, (2, 4))
+def _legtrailstop(ctx, a):
+    drop, after, g = _amount(a, 1, "the drop"), _amount(a, 2, "the gain it starts at", True), _leg_stop(ctx, a, 3)
+    return g is not None and _trailed(g[1], g[0], drop, after)
+
+
 # ---------------------------------------------------------------- time
 @fn("TIME", "TIME()", "Current IST time; compared with H:MM or H:MM:SS (24-hour)", "Time", (0, 0))
 def _time(ctx, a):
@@ -633,7 +804,7 @@ LAZY = {"IF", "IFERROR", "ISERROR"}
 
 
 def reference() -> list[dict]:
-    order = ["Market data", "Options", "Indicators", "Signals", "Positions", "Time", "Logic", "Math", "Text", "Algo"]
+    order = ["Market data", STOPS, "Options", "Indicators", "Signals", "Positions", "Time", "Logic", "Math", "Text", "Algo"]
     rows = [{"name": k, "sig": v["sig"], "desc": v["desc"], "cat": v["cat"], "params": params(v["sig"])} for k, v in FUNCS.items()]
     rows.sort(key=lambda r: (order.index(r["cat"]) if r["cat"] in order else 99, r["name"] != "LTP", r["name"]))
     return rows

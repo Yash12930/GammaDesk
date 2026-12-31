@@ -19,7 +19,9 @@ So: entry + exit, entry only, exit only, or neither (direct: the legs' orders go
 An order rule fires up to N times; after firing it waits for its condition to go FALSE before it can fire
 again. Orders go to the broker as they are and the broker nets them into your positions; an order on one of
 the algo's legs also updates that leg once it fills. Formulas can use ALGOPNL() (this algo's P&L) and
-ALGOPEAK() (its highest since it started), e.g. a target, a stop loss or a trailing stop.
+ALGOPEAK() (its highest since it started), or the ready-made target, stop loss and trailing functions. For TOP(), BOTTOM()
+and FALLFROMTOP() ... the algo keeps the first, highest and lowest value of each instrument or formula ("marks"), and each leg its best
+price ("best"): from Start for the entry rules, anew from entry for the exit rules, saved with the algo.
 
 A new leg is either one contract, or an ATM leg ("atm": underlying, CE / PE, strike steps from ATM, an expiry or the
 nearest): its contract follows the underlying until entry and is worked out once more right before the orders go

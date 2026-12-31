@@ -51,6 +51,8 @@ class Contracts:
                                  tick_size=getattr(inst, "tick_size", 0) or 0.05)
                 if re.search(r"\bLEG\s*\(", r["when"], re.I):  # a crossing of one contract's price to another's isn't one
                     self.ev.reset(f"{a['id']}:{prefix}{k}")
+        for k in [k for k, m in (a.get("marks") or {}).items() if m["token"] is None and re.search(r"\bLEG\s*\(", k, re.I)]:
+            del a["marks"][k]  # nor is its top the other one's
 
     def _follow_atm(self, a: dict) -> None:
         """Until entry, ATM legs follow the underlying and LTP legs their strikes' prices (streamed prices only;
