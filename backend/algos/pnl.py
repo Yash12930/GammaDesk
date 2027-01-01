@@ -105,12 +105,12 @@ class Pnl:
 
     def _leg_gain(self, a: dict, l: dict) -> Optional[dict]:
         """What a leg has gained since its entry price, in points, and the most it had; pnl: in ₹ for its whole quantity, with
-        what was booked as orders cut it. None while it has no price. The best price is kept with the leg."""
+        what was booked as orders cut it, and pnl_peak the most of that. None while it has no price. The best price is kept with the leg."""
         entry, sign = l.get("entry_price"), 1 if l["qty"] > 0 else -1
         if l["status"] not in ("open", "exiting"):
             done = l["status"] == "closed" and entry is not None and l.get("exit_price") is not None
             diff, q = l["exit_price"] - entry if done else 0.0, l.get("exit_qty", l["qty"])
-            return {"open": False, "entry": entry or 0.0, "now": diff * (1 if q > 0 else -1), "peak": 0.0,
+            return {"open": False, "entry": entry or 0.0, "now": diff * (1 if q > 0 else -1), "peak": 0.0, "pnl_peak": 0.0,
                     "pnl": diff * q * l.get("multiplier", 1) + l.get("booked", 0.0) if done else 0.0}
         ltp = self._leg_ltp(l)
         if entry is None or ltp is None:
@@ -119,8 +119,9 @@ class Pnl:
         best = ltp if best is None else max(best, ltp) if sign > 0 else min(best, ltp)
         if a["state"] in ACTIVE:
             l["best"] = best
+        rs = lambda px: (px - entry) * l["qty"] * l.get("multiplier", 1) + l.get("booked", 0.0)
         return {"open": l["status"] == "open", "entry": entry, "now": (ltp - entry) * sign, "peak": (best - entry) * sign,
-                "pnl": (ltp - entry) * l["qty"] * l.get("multiplier", 1) + l.get("booked", 0.0)}
+                "pnl": rs(ltp), "pnl_peak": rs(best)}
 
     @staticmethod
     def _reset_marks(a: dict) -> None:

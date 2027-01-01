@@ -24,8 +24,10 @@ def entered(w, c, *rules, legs=None, **k):
     ("TRAILSTOP(30, 650, percent)", [-8, 9, 0, 20, 14.1, 14]), ("TRAILSTOP(50, 0, percent)", [-8, -2, 10, 5.1, 5]),
     ("LOCKPROFIT(650)", [-9, 9, -1, 10, 0.1, 0]), ("LOCKPROFIT(650, 325)", [4, 10, 5.1, 5]),
     ("LOCKPROFIT(650, 325, 130, 65)", [10, 5.1, 14.1, 7.1, 7]), ("LOCKPROFIT(650, 325, 130)", [10, 14, 9.1, 9]),
-    ("LEGTAKEPROFIT(1, 20)", [10, 19.9, 20]), ("LEGSTOPLOSS(1, 20)", [30, -19.9, -20]), ("LEGTAKEPROFIT(1, 20, percent)", [19, 21]),
-    ("LEGTRAILSTOP(1, 5)", [-4, 3, -1.9, -2]), ("LEGTRAILSTOP(1, 5, 20)", [15, 5, 20, 15.1, 15]), ("LEGGAIN(1) <= -455", [5, -6.9, -7]), ("LEGGAIN(1, points) <= -7", [5, -6.9, -7]),
+    ("LEGTAKEPROFIT(1, 1300)", [10, 19.9, 20]), ("LEGSTOPLOSS(1, 1300)", [30, -19.9, -20]),
+    ("LEGTAKEPROFIT(1, 20, points)", [10, 19.9, 20]), ("LEGSTOPLOSS(1, 20, points)", [30, -19.9, -20]), ("LEGTAKEPROFIT(1, 20, percent)", [19, 21]),
+    ("LEGTRAILSTOP(1, 325)", [-4, 3, -1.9, -2]), ("LEGTRAILSTOP(1, 325, 1300)", [15, 5, 20, 15.1, 15]),
+    ("LEGTRAILSTOP(1, 5, 20, points)", [15, 5, 20, 15.1, 15]), ("LEGTRAILSTOP(1, 30, 650, percent)", [-8, 9, 0, 20, 14.1, 14]), ("LEGGAIN(1) <= -455", [5, -6.9, -7]), ("LEGGAIN(1, points) <= -7", [5, -6.9, -7]),
     ("FALLFROMTOP(LEG(1), 10)", [5, 15, 5.1, 5]), ("FALLFROMTOP(LEG(1), 10, 20)", [15, 5, 25, 15.1, 15]),
 ])
 def test_when_each_is_true(w, c, rule, moves):
@@ -40,7 +42,8 @@ def test_when_each_is_true(w, c, rule, moves):
 
 def test_a_sold_leg_gains_as_its_price_falls(w, c):
     w.price(c.s1, 100)
-    for rule, moves in (("LEGTAKEPROFIT(1, 20)", [20, -19, -20]), ("LEGSTOPLOSS(1, 20)", [-30, 19, 20]), ("LEGTRAILSTOP(1, 5, 10)", [5, -10, -5.1, -5])):
+    for rule, moves in (("LEGTAKEPROFIT(1, 1300)", [20, -19, -20]), ("LEGSTOPLOSS(1, 1300)", [-30, 19, 20]), ("LEGTRAILSTOP(1, 325, 650)", [5, -10, -5.1, -5]),
+                        ("LEGTRAILSTOP(1, 5, 10, points)", [5, -10, -5.1, -5])):
         w.price(c.s1, 100)
         i = w.algo([w.leg(c.s1, "SELL")], [w.rule(rule)])
         w.step(3)
@@ -55,7 +58,7 @@ def test_a_sold_leg_gains_as_its_price_falls(w, c):
 def test_one_leg_stopped_the_other_goes_on(w, c):
     """Its stop closes leg 1 only, once; for a leg that is closed the functions are FALSE."""
     w.price(c.h1, 100)
-    i = w.algo([w.leg(c.h1), w.leg(c.h2)], [w.rule("LEGSTOPLOSS(1, 10)", "orders", times=3, actions=[w.order(c.h1, "CLOSE")]), w.NEVER])
+    i = w.algo([w.leg(c.h1), w.leg(c.h2)], [w.rule("LEGSTOPLOSS(1, 650)", "orders", times=3, actions=[w.order(c.h1, "CLOSE")]), w.NEVER])
     w.step(3)
     w.price(c.h1, w.engine.get(i)["legs"][0]["entry_price"] - 10), w.step(4)
     assert w.legs(i) == ["closed", "open"] and w.held() == {c.h2.symbol: LOT} and w.state(i) == "running"
@@ -128,7 +131,7 @@ def test_a_top_while_the_entry_order_waits_does_not_count(w, c):
 def test_they_outlast_a_restart_and_begin_again_at_start(w, c):
     n = w.nifty()
     w.price(n, 26000)
-    i, at = entered(w, c, "OR(FALLFROMTOP(NIFTY, 100), LEGTRAILSTOP(1, 10))")
+    i, at = entered(w, c, "OR(FALLFROMTOP(NIFTY, 100), LEGTRAILSTOP(1, 650))")
     w.price(n, 26080), w.price(c.h1, at + 8), w.step(2)
     w.engine._save(), w.engine._load()
     w.ev.state.clear(), w.ev.algo_vars.clear()
@@ -256,6 +259,15 @@ def test_a_leg_s_gain_is_of_its_whole_quantity(w, c):
     w.engine._apply_delta(a, a["legs"][0], at + 4, -2 * LOT)
     w.engine._set_vars(a)
     assert gain() == pytest.approx(18 * LOT)
+
+
+def test_a_leg_s_functions_and_the_algo_s_agree(w, c):
+    """With one leg of several lots, the same numbers mean the same."""
+    i, at = entered(w, c, w.NEVER["when"], legs=[w.leg(c.h1, lots=2)])
+    for m in (3, 12, 9, 6, 5.9, -4, -11):
+        w.price(c.h1, at + m), w.step(1)
+        for f, x in (("TAKEPROFIT", "700"), ("STOPLOSS", "500"), ("TRAILSTOP", "780"), ("TRAILSTOP", "780, 1500"), ("TRAILSTOP", "780, 1600"), ("TRAILSTOP", "50, 1000, percent")):
+            assert w.engine.test(i, f"{f}({x})")["value"] is w.engine.test(i, f"LEG{f}(1, {x})")["value"], (m, f, x)
 
 
 # ------------------------------------------------------------------ the guide

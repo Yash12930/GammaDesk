@@ -179,6 +179,7 @@ The **Algos** tab is where you automate entries and exits. An algo is a set of l
 | trailing: after ₹1,000 profit, ₹300 off the peak | `TRAILSTOP(300, 1000)` |
 | trailing: after ₹1,000 profit, 30% off the peak | `TRAILSTOP(30, 1000, percent)` |
 | after ₹1,000 profit, back to no profit | `LOCKPROFIT(1000)` |
+| leg 1 lost ₹1,500 | `LEGSTOPLOSS(1, 1500)` |
 | leg 1 lost 30% | `LEGSTOPLOSS(1, 30, percent)` |
 | NIFTY 100 below its top, after a rise of 50 | `FALLFROMTOP(NIFTY, 100, 50)` |
 | all positions' P&L ₹2,000 below its top | `FALLFROMTOP(PNL(), 2000)` |
@@ -201,7 +202,7 @@ A function's inputs are typed in the formula or filled in the boxes under it:
 | Group | Functions |
 |---|---|
 | Market data | `LTP OPEN HIGH LOW CLOSE CHG CHGPCT INTRACHG INTRACHGPCT VOLUME ATP LTQ LTT TOTALBUY TOTALSELL OI OIHIGH OILOW UPPERCIRCUIT LOWERCIRCUIT LOTSIZE`; market depth, level 1 (best) to 5: `BID ASK BIDQTY ASKQTY BIDORDERS ASKORDERS`. No value (#N/A) where Kite has none: an index has no quantities or depth, an untraded contract no open, high, low or ATP. Circuit limits are read again every minute |
-| Target & stop | the algo's P&L in ₹: `TAKEPROFIT STOPLOSS TRAILSTOP LOCKPROFIT`; a leg's contract: `LEG(n)`; one leg, in points or percent of its entry price: `LEGTAKEPROFIT LEGSTOPLOSS LEGTRAILSTOP`, and its gain in ₹ for its whole quantity (or in points, percent): `LEGGAIN`; anything (an instrument or a formula), in points or percent: `RISEFROMSTART FALLFROMSTART FALLFROMTOP RISEFROMBOTTOM TOP BOTTOM STARTVALUE`. Percent of a value that is 0 or less is an error (#NUM!) |
+| Target & stop | the algo's P&L in ₹: `TAKEPROFIT STOPLOSS TRAILSTOP LOCKPROFIT`; a leg's contract: `LEG(n)`; one leg, in ₹ for its whole quantity (or in points, percent): `LEGTAKEPROFIT LEGSTOPLOSS LEGTRAILSTOP LEGGAIN`; anything (an instrument or a formula), in points or percent: `RISEFROMSTART FALLFROMSTART FALLFROMTOP RISEFROMBOTTOM TOP BOTTOM STARTVALUE`. Percent of a value that is 0 or less is an error (#NUM!) |
 | Options | `ATM(und,[steps],[expiry_n])`, `OPT(und,strike,CE/PE,[expiry_n])`, `FUT(und,[n])`, `EXPIRY`, `DTE`, `IV DELTA GAMMA THETA VEGA` |
 | Indicators | `SMA EMA RSI ROC ATR HHV LLV CANDLE`, all taking an interval: any whole number of `m` `h` `D` `W` `mo` (minutes, hours, days, weeks, months; up to 1440m, 24h, 250D, 52W, 24mo). Ones Kite has no candles for are joined from smaller ones; intraday candles start at the market's open |
 | Signals | `CROSSUP CROSSDOWN LATCH PREV HOLD` |

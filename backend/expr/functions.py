@@ -40,7 +40,7 @@ def params(sig: str) -> list[dict]:
 
 
 NUMBERS = ("strike", "period", "steps", "expiry_n", "n", "back", "seconds", "digits", "decimals", "step", "level",
-           "amount", "trail", "after_profit", "reach", "lock", "every", "raise_by", "leg", "gain", "loss", "drop", "after_gain",
+           "amount", "trail", "after_profit", "reach", "lock", "every", "raise_by", "leg", "gain", "loss",
            "fall", "rise", "after_rise", "after_fall", "up", "down")
 
 
@@ -448,8 +448,12 @@ def _percent(a: list, i: int) -> bool:
     return _unit(a, i, "points", "percent") == "percent"
 
 
-def _trailed(peak: float, now: float, trail: float, after: float) -> bool:
-    """Down by trail from the peak. after: only once the peak has reached it (0: at once, also if it never was in profit)."""
+def _trailed(peak: float, now: float, trail: float, after: float, pct: bool) -> bool:
+    """Down by trail (pct: that percent of the peak) from the peak. after: only once the peak has reached it (0: at once, also if it never was in profit)."""
+    if pct:
+        if peak <= 0:  # no profit yet to give a part of back
+            return False
+        trail *= peak / 100
     return (not after or peak >= after - NEAR) and peak - now >= trail - NEAR
 
 
@@ -468,12 +472,7 @@ def _stoploss(ctx, a):
     "the peak; after_profit: only once the P&L has reached it (₹)", STOPS, (1, 3))
 def _trailstop(ctx, a):
     trail, after = _amount(a, 0, "the trail"), _amount(a, 1, "the profit it starts at", True)
-    peak, pnl = ctx.algo("peak"), ctx.algo("pnl")
-    if _unit(a, 2, "rupees", "percent") == "percent":
-        if peak <= 0:  # no profit yet to give a part of back
-            return False
-        trail *= peak / 100
-    return _trailed(peak, pnl, trail, after)
+    return _trailed(ctx.algo("peak"), ctx.algo("pnl"), trail, after, _unit(a, 2, "rupees", "percent") == "percent")
 
 
 @fn("LOCKPROFIT", "LOCKPROFIT(reach, [lock=0], [every], [raise_by])",
@@ -562,43 +561,48 @@ def _risefrombottom(ctx, a):
     return _turned(ctx, a, False)
 
 
-def _leg_stop(ctx, a: list, unit: int) -> tuple[float, float] | None:
-    """A leg's gain now and the highest since its entry, in points or percent of its entry price; None while it isn't open."""
-    g, pct = ctx.gain(int(to_num(a[0]))), _percent(a, unit)
-    if not g["open"]:
-        return None
-    k = 100 / g["entry"] if pct and g["entry"] else 1.0
-    return g["now"] * k, g["peak"] * k
+# one leg: in ₹ for its whole quantity, as the algo's own target and stops, or in points, or percent of its entry price
+LEG_UNITS = ("rupees", "points", "percent")
+
+
+def _leg_gain(g: dict, unit: str) -> float:
+    return g["pnl"] if unit == "rupees" else g["now"] if unit == "points" else g["now"] * 100 / g["entry"] if g["entry"] else 0.0
 
 
 @fn("LEGGAIN", "LEGGAIN(leg, [rupees|points|percent=rupees])",
     "What leg n has gained since its entry price: in ₹ for its whole quantity, in points or in percent; a sold leg gains as its "
     "price falls. 0 before entry, its last value once closed", STOPS, (1, 2))
 def _leggain(ctx, a):
-    g, unit = ctx.gain(int(to_num(a[0]))), _unit(a, 1, "rupees", "points", "percent")
-    return g["pnl"] if unit == "rupees" else g["now"] if unit == "points" else g["now"] * 100 / g["entry"] if g["entry"] else 0.0
+    return _leg_gain(ctx.gain(int(to_num(a[0]))), _unit(a, 1, *LEG_UNITS))
 
 
-@fn("LEGTAKEPROFIT", "LEGTAKEPROFIT(leg, gain, [points|percent=points])",
-    "Target of one leg: TRUE when it has gained this much from its entry price. FALSE while the leg isn't open", STOPS, (2, 3))
+@fn("LEGTAKEPROFIT", "LEGTAKEPROFIT(leg, gain, [rupees|points|percent=rupees])",
+    "Target of one leg: TRUE when it has gained this much since its entry price: in ₹ for its whole quantity, in points or in "
+    "percent. FALSE while the leg isn't open", STOPS, (2, 3))
 def _legtakeprofit(ctx, a):
-    want, g = _amount(a, 1, "the gain"), _leg_stop(ctx, a, 2)
-    return g is not None and g[0] >= want - NEAR
+    want, unit, g = _amount(a, 1, "the gain"), _unit(a, 2, *LEG_UNITS), ctx.gain(int(to_num(a[0])))
+    return g["open"] and _leg_gain(g, unit) >= want - NEAR
 
 
-@fn("LEGSTOPLOSS", "LEGSTOPLOSS(leg, loss, [points|percent=points])",
-    "Stop loss of one leg: TRUE when it has lost this much from its entry price. FALSE while the leg isn't open", STOPS, (2, 3))
+@fn("LEGSTOPLOSS", "LEGSTOPLOSS(leg, loss, [rupees|points|percent=rupees])",
+    "Stop loss of one leg: TRUE when it has lost this much since its entry price: in ₹ for its whole quantity, in points or in "
+    "percent. FALSE while the leg isn't open", STOPS, (2, 3))
 def _legstoploss(ctx, a):
-    want, g = _amount(a, 1, "the loss"), _leg_stop(ctx, a, 2)
-    return g is not None and -g[0] >= want - NEAR
+    want, unit, g = _amount(a, 1, "the loss"), _unit(a, 2, *LEG_UNITS), ctx.gain(int(to_num(a[0])))
+    return g["open"] and -_leg_gain(g, unit) >= want - NEAR
 
 
-@fn("LEGTRAILSTOP", "LEGTRAILSTOP(leg, drop, [after_gain=0], [points|percent=points])",
-    "Trailing stop of one leg: TRUE when its gain is down this much from its highest since entry; after_gain: only once it has "
-    "gained that. FALSE while the leg isn't open", STOPS, (2, 4))
+@fn("LEGTRAILSTOP", "LEGTRAILSTOP(leg, trail, [after_profit=0], [rupees|points|percent=rupees])",
+    "Trailing stop of one leg: TRUE when its gain is down this much from its highest since entry: in ₹ for its whole quantity, in "
+    "points or in percent of that highest gain; after_profit: only once it has gained that (₹; with points, points). FALSE while "
+    "the leg isn't open", STOPS, (2, 4))
 def _legtrailstop(ctx, a):
-    drop, after, g = _amount(a, 1, "the drop"), _amount(a, 2, "the gain it starts at", True), _leg_stop(ctx, a, 3)
-    return g is not None and _trailed(g[1], g[0], drop, after)
+    trail, after = _amount(a, 1, "the trail"), _amount(a, 2, "the profit it starts at", True)
+    unit, g = _unit(a, 3, *LEG_UNITS), ctx.gain(int(to_num(a[0])))
+    if not g["open"]:
+        return False
+    peak, now = (g["peak"], g["now"]) if unit == "points" else (g["pnl_peak"], g["pnl"])
+    return _trailed(peak, now, trail, after, unit == "percent")
 
 
 # ---------------------------------------------------------------- time

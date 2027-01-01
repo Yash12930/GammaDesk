@@ -246,7 +246,7 @@ class Edit:
             elif a or legs is not None:
                 pnl = self._preview_pnl(legs if legs is not None else a["legs"], mode or (a["mode"] if a else "enter"))
                 self.ev.algo_vars[key] = {"pnl": pnl, "peak": pnl, "legs": self._leg_refs(legs if legs is not None else a["legs"]), "marks": {},
-                                          "gains": [{"open": False, "entry": 0.0, "now": 0.0, "peak": 0.0, "pnl": 0.0} for _ in (legs if legs is not None else a["legs"])]}
+                                          "gains": [{"open": False, "entry": 0.0, "now": 0.0, "peak": 0.0, "pnl": 0.0, "pnl_peak": 0.0} for _ in (legs if legs is not None else a["legs"])]}
             else:  # not in an algo: none left over from an earlier test
                 self.ev.algo_vars.pop(key, None)
             res = self.ev.test(expr, f"{key}:test")
