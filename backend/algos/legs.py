@@ -169,7 +169,7 @@ class Legs:
         # what ALGOPNL() stood at, leg by leg, so the fills can be checked against it
         parts = [f"{l['symbol']} {l['qty']:+d} @ {l['entry_price']:.2f}, LTP {self._ltp(l['token']) or 0:.2f}"
                  for l in legs if l["entry_price"] is not None]
-        self._log(a, f"Exit sent at ALGOPNL ₹{self._pnl(a):,.2f} (booked ₹{a.get('realised', 0.0):,.2f}"
+        self._log(a, f"Exit sent at P&L ₹{self._pnl(a):,.2f} (booked ₹{a.get('realised', 0.0):,.2f}"
                      + (f"; {'; '.join(parts)}" if parts else "") + ")")
         # buy back shorts before selling longs
         for l in sorted(legs, key=lambda x: x["qty"] > 0):

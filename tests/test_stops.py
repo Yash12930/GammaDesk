@@ -5,7 +5,7 @@ import re
 import pytest
 from conftest import ROOT, refused
 
-from backend.expr.functions import FUNCS
+from backend.expr.functions import FUNCS, RETIRED
 from test_algos import LOT, c  # noqa: F401  (a fixture)
 
 
@@ -237,7 +237,7 @@ def test_percent_of_nothing_is_an_error_not_a_trigger(w, c):
 def test_the_guide_has_every_function_and_its_formulas_work(w, c):
     page = re.sub(r'src="data:[^"]*"', "", (ROOT / "docs" / "algo-functions.html").read_text(encoding="utf-8"))
     codes = [html.unescape(x) for x in re.findall(r"<code[^>]*>(.*?)</code>", page)]
-    assert not [f for f in FUNCS if not any(re.match(rf"{f}\b", x) for x in codes)]
+    assert not [f for f in FUNCS if (f in RETIRED) is any(re.search(rf"\b{f}\(", x) or x == f for x in codes)]
     legs = [w.leg(c.h1), w.leg(c.h2)]
     w.quote(c.h1, c.h2)
     for f in [html.unescape(x) for x in re.findall(r'<code class="x">(.*?)</code>', page)]:

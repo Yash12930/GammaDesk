@@ -5,7 +5,7 @@ import { callAt, argTexts, callIn, calls } from "../formula.js";
 import { underlyings, functions } from "./data.js";
 import { UNITS, intervalText, instRef, legText, INPUTS, TEXT_KINDS, OPERATORS } from "./text.js";
 
-const VALUE_FNS = ["Market data", "Options", "Indicators", "Positions", "Algo"];
+const VALUE_FNS = ["Market data", "Options", "Indicators", "Positions"];
 const FORMULA = /[(]|^\s*-/;  // in an input for anything: a formula, not a name
 const isFormula = (p) => p.kind === "formula" || p.kind === "any";
 
@@ -36,8 +36,8 @@ export function formulaBoxPart(ui) {
       .filter((h) => !w || h.label.toUpperCase().replace(" ", "").startsWith(w.replace(" ", "")) || h.note.includes(w));
     // an input for anything also takes the functions that give a number
     const any = p.kind === "any", hit = (f) => ({ fn: f, label: f.sig, note: f.desc });
-    if (!w) return any ? [...mine, ...(A.fns || []).filter((f) => ["PNL", "ALGOPNL", "LTP"].includes(f.name)).map(hit)] : mine;
-    const fns = (A.fns || []).filter((f) => (["LEG", "OPT", "FUT"].includes(f.name) || (any && VALUE_FNS.includes(f.cat))) && f.name.startsWith(w)).map(hit);
+    if (!w) return any ? [...mine, ...(A.fns || []).filter((f) => ["PNL", "LTP"].includes(f.name)).map(hit)] : mine;
+    const fns = (A.fns || []).filter((f) => (["LEG", "OPT", "FUT"].includes(f.name) || (any && (f.name === "PNL" || VALUE_FNS.includes(f.cat)))) && f.name.startsWith(w)).map(hit);
     const exact = any ? fns.filter((h) => h.fn.name === w) : [], more = fns.filter((h) => !exact.includes(h));
     const found = await api(`/api/search?q=${encodeURIComponent(typed.trim())}&limit=20&options=true`);
     return [...exact, ...found.map((i) => ({ ref: instRef(i), label: instLabel(i), note: `${i.exchange} · ${i.symbol}` })), ...mine, ...more];

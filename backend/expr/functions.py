@@ -140,7 +140,7 @@ for _name, _field, _desc, _none in [
     ("TOTALBUY", "buy_qty", "Total buy quantity: every pending buy order in the market", "no total buy quantity"),
     ("TOTALSELL", "sell_qty", "Total sell quantity: every pending sell order in the market", "no total sell quantity"),
     ("LTQ", "ltq", "Quantity of the last trade", "no trade today"),
-    ("ATP", "atp", "Average traded price today, from the exchange", "no trade today"),
+    ("ATP", "atp", "Average traded price today (VWAP), from the exchange", "no trade today"),
     ("OIHIGH", "oi_high", "Highest open interest today", "no open interest"),
     ("OILOW", "oi_low", "Lowest open interest today", "no open interest"),
     ("UPPERCIRCUIT", "circuit_high", "Upper circuit limit", "no circuit limit"),
@@ -401,24 +401,24 @@ def _avg(ctx, a):
     return float(p["avg_price"]) if p and p["qty"] else 0.0
 
 
-@fn("PNL", "PNL([symbol])", "P&L of one position, or of all positions when no symbol is given", "Positions", (0, 1))
+@fn("PNL", "PNL([symbol])", "P&L of one position, or of all positions when no symbol is given", "Target & stop", (0, 1))
 def _pnl(ctx, a):
     return ctx.pnl(ctx.inst(a[0]) if a else None)
 
 
 @fn("ALGOPNL", "ALGOPNL()", "This algo's (or alert's) combined P&L: held legs at Kite's P&L column for the contract, its own legs from their fills. Only in an algo's or alert's rules",
-    "Algo", (0, 0))
+    "Target & stop", (0, 0))
 def _algopnl(ctx, a):
     return ctx.algo("pnl")
 
 
-@fn("ALGOPEAK", "ALGOPEAK()", "Highest ALGOPNL() since entry (an alert: since Start). Only in an algo's or alert's rules", "Algo", (0, 0))
+@fn("ALGOPEAK", "ALGOPEAK()", "Highest ALGOPNL() since entry (an alert: since Start). Only in an algo's or alert's rules", "Target & stop", (0, 0))
 def _algopeak(ctx, a):
     return ctx.algo("peak")
 
 
 @fn("LEG", "LEG(n)", "The contract leg n of this algo (or alert) is on now; an ATM / LTP leg's changes until entry. Only in an algo's or alert's rules",
-    "Algo", (1, 1))
+    "Target & stop", (1, 1))
 def _leg(ctx, a):
     return ctx.leg(int(to_num(a[0])))
 
@@ -803,8 +803,15 @@ FUNCS["IFERROR"] = {"f": None, "sig": "IFERROR(value, fallback)", "desc": "fallb
 LAZY = {"IF", "IFERROR", "ISERROR"}
 
 
+# no longer offered, as others do the same: > < & +, AVERAGE, ATP; for the algo's P&L TAKEPROFIT, STOPLOSS and TRAILSTOP.
+# Rules saved with them still work
+RETIRED = {"ABOVE", "BELOW", "CONCAT", "TEXT", "SUM", "COUNT", "AVG", "VWAP", "ALGOPNL", "ALGOPEAK"}
+
+
 def reference() -> list[dict]:
-    order = ["Market data", STOPS, "Options", "Indicators", "Signals", "Positions", "Time", "Logic", "Math", "Text", "Algo"]
-    rows = [{"name": k, "sig": v["sig"], "desc": v["desc"], "cat": v["cat"], "params": params(v["sig"])} for k, v in FUNCS.items()]
-    rows.sort(key=lambda r: (order.index(r["cat"]) if r["cat"] in order else 99, r["name"] != "LTP", r["name"]))
+    """The functions offered, by group."""
+    order = ["Market data", STOPS, "Options", "Indicators", "Signals", "Positions", "Time", "Logic", "Math"]
+    rows = [{"name": k, "sig": v["sig"], "desc": v["desc"], "cat": v["cat"], "params": params(v["sig"])}
+            for k, v in FUNCS.items() if k not in RETIRED]
+    rows.sort(key=lambda r: (order.index(r["cat"]) if r["cat"] in order else 99, r["name"] not in ("LTP", "PNL"), r["name"]))
     return rows

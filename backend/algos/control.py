@@ -40,7 +40,7 @@ class Control:
             if not xrs:
                 raise AlgoError("add a rule")
             if not a["legs"] and any(re.search(r"\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b", r["when"], re.I) for r in xrs):
-                raise AlgoError("ALGOPNL(), ALGOPEAK() and the algo's target and stops go by the P&L of the alert's legs: add legs, or use PNL() for your positions")
+                raise AlgoError("TAKEPROFIT, STOPLOSS, TRAILSTOP and LOCKPROFIT go by the P&L of the alert's legs: add legs, or use PNL() for your positions")
         elif not a["legs"] and not any(r["then"] in SENDS for r in ers + xrs):
             raise AlgoError("add legs, or a rule that sends orders or executes a basket")
         open_legs = [l for l in a["legs"] if l["status"] == "open"]

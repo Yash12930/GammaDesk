@@ -155,7 +155,7 @@ class Evaluator:
         finally:
             self.refill_missing()  # also when it failed for want of a price
         if isinstance(v, list):
-            raise SheetError("#VALUE!", "a list can only be used inside a function like SUM")
+            raise SheetError("#VALUE!", "a list can only be used inside a function like MAX")
         return v
 
     def test(self, text: str, owner: str = "preview") -> dict:

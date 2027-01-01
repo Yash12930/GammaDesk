@@ -66,7 +66,7 @@ export function legsPart(ui) {
     const sec = el("div", { class: "ad-sec" },
       el("h3", {}, isAlerts ? "Legs (optional)" : "Legs", el("span", { class: "muted", style: "text-transform:none; letter-spacing:0; font-weight:400" }, f.legs.length ? `${f.legs.length} leg(s)` : "")),
       f.legs.length ? el("table", { class: "grid legs2 lg", id: `${P}-legs` }, el("thead", {}, head), el("tbody", {}, ...rows))
-        : el("div", { class: "help" }, isAlerts ? "For ALGOPNL() / ALGOPEAK(): the P&L of positions you hold, or of any instruments from their price at Start." : "No legs: optional when a rule sends orders or executes a basket."),
+        : el("div", { class: "help" }, isAlerts ? "For the target and stops: the P&L of positions you hold, or of any instruments from their price at Start." : "No legs: optional when a rule sends orders or executes a basket."),
       el("div", { class: "block-warn", id: `${P}-block`, hidden: true }),  // why Start would be refused (paintDraftLegs)
       tools);
     if (A.picker && editable) sec.append(A.picker === "positions" ? positionsPicker(f) : basketPicker(f));

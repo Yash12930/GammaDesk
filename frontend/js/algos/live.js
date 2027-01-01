@@ -142,7 +142,7 @@ export function livePart(ui) {
   }
 
   function legStatus(status) {
-    if (isAlerts && status === "open") return ["followed", "Its P&L counts in ALGOPNL()", "up"];
+    if (isAlerts && status === "open") return ["followed", "Its P&L counts in the target and stops", "up"];
     if (isAlerts && status === "closed") return ["ended", "Followed until the alert ended", "muted"];
     return LEG_STATUS[status] || [status || "-", "", ""];
   }

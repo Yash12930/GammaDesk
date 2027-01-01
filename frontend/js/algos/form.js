@@ -152,7 +152,7 @@ export function formPart(ui) {
     } catch (e) { toast(e.message, "err"); return false; }
   }
 
-  // a formula test in the algo being edited: ALGOPNL() / ALGOPEAK() of this algo, or (not started) from these legs
+  // a formula test in the algo being edited: ALGOPNL() of this algo, or (not started) from these legs
   const testBody = (expr) => {
     const f = A.form;
     return f ? { expr, algo: f.id || null, mode: f.mode, legs: f.legs.map((l) => ({ token: Number(l.token), held: !!l.held })) } : { expr };

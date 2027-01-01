@@ -3,7 +3,7 @@ import pytest
 
 from backend.expr.formula import (SheetError, clock_seconds, compare, expand_range, literal, make_addr, parse_addr, parse_formula, refs,
                                   rule_bool, to_bool, to_num, to_str, valid_addr)
-from backend.expr.functions import FUNCS, params, reference, text_kind
+from backend.expr.functions import FUNCS, RETIRED, params, reference, text_kind
 
 
 def P(s):
@@ -73,7 +73,8 @@ def test_an_input_for_anything_is_an_instrument_or_a_formula():
 
 def test_every_function_describes_its_arguments():
     names = [r["name"] for r in reference()]
-    assert len(names) == len(set(names)) == len(FUNCS) and names[0] == "LTP"
+    assert len(names) == len(set(names)) and set(names) == set(FUNCS) - RETIRED and RETIRED < set(FUNCS) and names[0] == "LTP"
+    assert [r["name"] for r in reference() if r["cat"] == "Target & stop"][0] == "PNL" and not any(r["cat"] in ("Algo", "Text") for r in reference())
     for r in reference():
         spec = FUNCS[r["name"]]
         need = sum(not p["optional"] for p in r["params"])

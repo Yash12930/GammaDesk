@@ -235,7 +235,7 @@ class Edit:
             return next(self._seq)
 
     def test(self, algo_id: Optional[str], expr: str, mode: Optional[str] = None, legs: Optional[list] = None) -> dict:
-        """The Test button: a formula's value now. In an algo's rule, ALGOPNL() / ALGOPEAK() are the algo's own
+        """The Test button: a formula's value now. In an algo's rule, ALGOPNL() is the algo's own
         while it holds legs; before that (a draft, even unsaved) what they would be if it started now."""
         with self.lock:
             a = next((x for x in self.algos if x["id"] == algo_id), None) if algo_id else None

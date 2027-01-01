@@ -6,7 +6,7 @@ An algo is either
           typed. Or
 - watch:  an alert (the Alerts tab): no orders at all, ever; it can't be turned into an enter algo. A TRUE rule
           only notifies, up to N times (an order / basket rule names its orders). Legs are optional, for
-          ALGOPNL(): a held position's P&L, or any instrument's from its price at Start.
+          the target and stops: a held position's P&L, or any instrument's from its price at Start.
 
 Rules are "when this formula is TRUE, then ...". Each list (entry rules, exit rules) is joined by OR (each rule
 acts on its own) or AND (every rule acts once all of them are TRUE at the same time).
@@ -18,8 +18,8 @@ So: entry + exit, entry only, exit only, or neither (direct: the legs' orders go
 
 An order rule fires up to N times; after firing it waits for its condition to go FALSE before it can fire
 again. Orders go to the broker as they are and the broker nets them into your positions; an order on one of
-the algo's legs also updates that leg once it fills. Formulas can use ALGOPNL() (this algo's P&L) and
-ALGOPEAK() (its highest since it started), or the ready-made target, stop loss and trailing functions. For TOP(), BOTTOM()
+the algo's legs also updates that leg once it fills. TAKEPROFIT(), STOPLOSS(), TRAILSTOP() and
+LOCKPROFIT() go by this algo's P&L (older rules: ALGOPNL(), and ALGOPEAK(), its highest since entry). For TOP(), BOTTOM()
 and FALLFROMTOP() ... the algo keeps the first, highest and lowest value of each instrument or formula ("marks"), and each leg its best
 price ("best"): from Start for the entry rules, anew from entry for the exit rules, saved with the algo.
 

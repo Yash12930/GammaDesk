@@ -1291,7 +1291,7 @@ def paper_reset():
 # -- algos ------------------------------------------------------------------
 class ExprIn(BaseModel):
     expr: str
-    algo: Optional[str] = None  # the algo whose rule this is: ALGOPNL() / ALGOPEAK() then have a value
+    algo: Optional[str] = None  # the algo whose rule this is: ALGOPNL() then has a value
     mode: Optional[str] = None  # the algo as being edited (maybe unsaved): ALGOPNL() before Start from these
     legs: Optional[list[dict]] = None
 
