@@ -74,7 +74,7 @@ def test_an_input_for_anything_is_an_instrument_or_a_formula():
 def test_every_function_describes_its_arguments():
     names = [r["name"] for r in reference()]
     assert len(names) == len(set(names)) and set(names) == set(FUNCS) - RETIRED and RETIRED < set(FUNCS) and names[0] == "LTP"
-    assert [r["name"] for r in reference() if r["cat"] == "Target & stop"][0] == "PNL" and not any(r["cat"] in ("Algo", "Text") for r in reference())
+    assert [r["name"] for r in reference() if r["cat"] == "Positions"] == ["AVGPRICE", "PNL", "POS"] and not any(r["cat"] in ("Algo", "Text") for r in reference())
     for r in reference():
         spec = FUNCS[r["name"]]
         need = sum(not p["optional"] for p in r["params"])

@@ -401,7 +401,7 @@ def _avg(ctx, a):
     return float(p["avg_price"]) if p and p["qty"] else 0.0
 
 
-@fn("PNL", "PNL([symbol])", "P&L of one position, or of all positions when no symbol is given", "Target & stop", (0, 1))
+@fn("PNL", "PNL([symbol])", "P&L of one position, or of all positions when no symbol is given", "Positions", (0, 1))
 def _pnl(ctx, a):
     return ctx.pnl(ctx.inst(a[0]) if a else None)
 
@@ -813,5 +813,5 @@ def reference() -> list[dict]:
     order = ["Market data", STOPS, "Options", "Indicators", "Signals", "Positions", "Time", "Logic", "Math"]
     rows = [{"name": k, "sig": v["sig"], "desc": v["desc"], "cat": v["cat"], "params": params(v["sig"])}
             for k, v in FUNCS.items() if k not in RETIRED]
-    rows.sort(key=lambda r: (order.index(r["cat"]) if r["cat"] in order else 99, r["name"] not in ("LTP", "PNL"), r["name"]))
+    rows.sort(key=lambda r: (order.index(r["cat"]) if r["cat"] in order else 99, r["name"] != "LTP", r["name"]))
     return rows

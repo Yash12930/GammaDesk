@@ -233,6 +233,15 @@ def test_percent_of_nothing_is_an_error_not_a_trigger(w, c):
     assert w.engine.test(i, "TOP((1=1))")["error"] == "#VALUE!" and w.engine.test(i, "TOP(NOSUCH THING)")["error"] == "#N/A"
 
 
+def test_the_algo_s_own_p_and_l_from_its_legs(w, c):
+    """A bought and a sold leg: the sum of their positions' P&L, and their gains by quantity, are the algo's."""
+    w.price(c.s1, 100)
+    i, at = entered(w, c, w.NEVER["when"], legs=[w.leg(c.h1), w.leg(c.s1, "SELL")])
+    same = f"AND(ABS(PNL(LEG(1))+PNL(LEG(2))-ALGOPNL())<0.01, ABS((LEGGAIN(1)+LEGGAIN(2))*{LOT}-ALGOPNL())<0.01, ALGOPNL()<>0)"
+    w.price(c.h1, at + 12), w.price(c.s1, 93), w.ev.__dict__.update(_positions_at=0), w.step(1)
+    assert w.engine.test(i, same)["value"] is True
+
+
 # ------------------------------------------------------------------ the guide
 def test_the_guide_has_every_function_and_its_formulas_work(w, c):
     page = re.sub(r'src="data:[^"]*"', "", (ROOT / "docs" / "algo-functions.html").read_text(encoding="utf-8"))
