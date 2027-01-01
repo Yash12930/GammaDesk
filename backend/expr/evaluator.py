@@ -63,7 +63,7 @@ class Ctx:
         return legs[n - 1]
 
     def gain(self, n: int) -> dict:
-        """The n-th leg's {open, entry, now, peak}: what it has gained since entry, in points."""
+        """The n-th leg's {open, entry, now, peak, pnl}: what it has gained since entry, in points; pnl: in ₹."""
         self.leg_count(n)
         g = self.ev.algo_vars[self.owner.split(":")[0]]["gains"][n - 1]
         if g is None:

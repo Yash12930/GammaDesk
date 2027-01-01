@@ -436,11 +436,16 @@ def _amount(a: list, i: int, what: str, zero: bool = False) -> float:
     return v
 
 
+def _unit(a: list, i: int, *units: str) -> str:
+    """The i-th input as one of these units; the first when it is left out."""
+    unit = to_str(a[i]).strip().lower() if len(a) > i else units[0]
+    if unit not in units:
+        raise SheetError("#VALUE!", f"it must be {' or '.join(units)}")
+    return unit
+
+
 def _percent(a: list, i: int) -> bool:
-    unit = to_str(a[i]).strip().lower() if len(a) > i else "points"
-    if unit not in ("points", "percent"):
-        raise SheetError("#VALUE!", "it must be points or percent")
-    return unit == "percent"
+    return _unit(a, i, "points", "percent") == "percent"
 
 
 def _trailed(peak: float, now: float, trail: float, after: float) -> bool:
@@ -458,12 +463,17 @@ def _stoploss(ctx, a):
     return -ctx.algo("pnl") >= _amount(a, 0, "the loss") - NEAR
 
 
-@fn("TRAILSTOP", "TRAILSTOP(trail, [after_profit=0])",
-    "Trailing stop / trailing profit: TRUE when this algo's P&L is down this much (₹) from its peak since entry; "
-    "after_profit: only once the P&L has reached it", STOPS, (1, 2))
+@fn("TRAILSTOP", "TRAILSTOP(trail, [after_profit=0], [rupees|percent=rupees])",
+    "Trailing stop / trailing profit: TRUE when this algo's P&L is down this much from its peak since entry, in ₹ or percent of "
+    "the peak; after_profit: only once the P&L has reached it (₹)", STOPS, (1, 3))
 def _trailstop(ctx, a):
     trail, after = _amount(a, 0, "the trail"), _amount(a, 1, "the profit it starts at", True)
-    return _trailed(ctx.algo("peak"), ctx.algo("pnl"), trail, after)
+    peak, pnl = ctx.algo("peak"), ctx.algo("pnl")
+    if _unit(a, 2, "rupees", "percent") == "percent":
+        if peak <= 0:  # no profit yet to give a part of back
+            return False
+        trail *= peak / 100
+    return _trailed(peak, pnl, trail, after)
 
 
 @fn("LOCKPROFIT", "LOCKPROFIT(reach, [lock=0], [every], [raise_by])",
@@ -561,11 +571,12 @@ def _leg_stop(ctx, a: list, unit: int) -> tuple[float, float] | None:
     return g["now"] * k, g["peak"] * k
 
 
-@fn("LEGGAIN", "LEGGAIN(leg, [points|percent=points])",
-    "What leg n has gained since its entry price; a sold leg gains as its price falls. 0 before entry, its last value once closed", STOPS, (1, 2))
+@fn("LEGGAIN", "LEGGAIN(leg, [rupees|points|percent=rupees])",
+    "What leg n has gained since its entry price: in ₹ for its whole quantity, in points or in percent; a sold leg gains as its "
+    "price falls. 0 before entry, its last value once closed", STOPS, (1, 2))
 def _leggain(ctx, a):
-    g = ctx.gain(int(to_num(a[0])))
-    return g["now"] * (100 / g["entry"] if g["entry"] else 0.0) if _percent(a, 1) else g["now"]
+    g, unit = ctx.gain(int(to_num(a[0]))), _unit(a, 1, "rupees", "points", "percent")
+    return g["pnl"] if unit == "rupees" else g["now"] if unit == "points" else g["now"] * 100 / g["entry"] if g["entry"] else 0.0
 
 
 @fn("LEGTAKEPROFIT", "LEGTAKEPROFIT(leg, gain, [points|percent=points])",

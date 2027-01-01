@@ -154,8 +154,8 @@ export const OPERATORS = ["+", "-", "*", "/", ">", "<", ">=", "<=", "=", "(", ")
 
 // what the boxes call a function's inputs, and what an empty one means
 export const INPUTS = { symbol: ["instrument"], anything: ["instrument or formula"], option_symbol: ["option"], underlying: ["underlying"], expiry_n: ["expiry", "0 = nearest"], n: ["number"],
-  "CE|PE": ["CE / PE"], "open|high|low|close|volume": ["value"], back: ["candles back", "0 = current"], steps: ["strikes from ATM", "0"], level: ["depth level", "1 = best"], leg: ["leg number"], "points|percent": ["in", "points"],
-  amount: ["amount (₹)"], trail: ["down from the peak (₹)"], after_profit: ["only after a profit of (₹)", "0 = at once"],
+  "CE|PE": ["CE / PE"], "open|high|low|close|volume": ["value"], back: ["candles back", "0 = current"], steps: ["strikes from ATM", "0"], level: ["depth level", "1 = best"], leg: ["leg number"], "points|percent": ["in", "points"], "rupees|percent": ["in", "₹"], "rupees|points|percent": ["in", "₹"],
+  amount: ["amount (₹)"], trail: ["down from the peak"], after_profit: ["only after a profit of (₹)", "0 = at once"],
   reach: ["once profit reaches (₹)"], lock: ["exit when back at (₹)", "0 = no loss"], every: ["then for every further (₹)"], raise_by: ["raise that by (₹)"],
   gain: ["gain"], loss: ["loss"], drop: ["down from its highest gain"], after_gain: ["only after a gain of", "0 = at once"],
   up: ["up from the start"], down: ["down from the start"], fall: ["down from the top"], after_rise: ["only after a rise of", "0 = at once"], rise: ["up from the bottom"], after_fall: ["only after a fall of", "0 = at once"], period: ["period (candles)"] };

@@ -21,10 +21,11 @@ def entered(w, c, *rules, legs=None, **k):
 @pytest.mark.parametrize("rule,moves", [  # points from entry; TRUE at the last one only
     ("TAKEPROFIT(650)", [5, 9.9, 10]), ("STOPLOSS(650)", [-5, 9, -9.9, -10]),
     ("TRAILSTOP(325)", [-4.9, 3, -1.9, -2]), ("TRAILSTOP(325, 650)", [-8, 9, 0, 12, 7.1, 7]),
+    ("TRAILSTOP(30, 650, percent)", [-8, 9, 0, 20, 14.1, 14]), ("TRAILSTOP(50, 0, percent)", [-8, -2, 10, 5.1, 5]),
     ("LOCKPROFIT(650)", [-9, 9, -1, 10, 0.1, 0]), ("LOCKPROFIT(650, 325)", [4, 10, 5.1, 5]),
     ("LOCKPROFIT(650, 325, 130, 65)", [10, 5.1, 14.1, 7.1, 7]), ("LOCKPROFIT(650, 325, 130)", [10, 14, 9.1, 9]),
     ("LEGTAKEPROFIT(1, 20)", [10, 19.9, 20]), ("LEGSTOPLOSS(1, 20)", [30, -19.9, -20]), ("LEGTAKEPROFIT(1, 20, percent)", [19, 21]),
-    ("LEGTRAILSTOP(1, 5)", [-4, 3, -1.9, -2]), ("LEGTRAILSTOP(1, 5, 20)", [15, 5, 20, 15.1, 15]), ("LEGGAIN(1) <= -7", [5, -6.9, -7]),
+    ("LEGTRAILSTOP(1, 5)", [-4, 3, -1.9, -2]), ("LEGTRAILSTOP(1, 5, 20)", [15, 5, 20, 15.1, 15]), ("LEGGAIN(1) <= -455", [5, -6.9, -7]), ("LEGGAIN(1, points) <= -7", [5, -6.9, -7]),
     ("FALLFROMTOP(LEG(1), 10)", [5, 15, 5.1, 5]), ("FALLFROMTOP(LEG(1), 10, 20)", [15, 5, 25, 15.1, 15]),
 ])
 def test_when_each_is_true(w, c, rule, moves):
@@ -162,7 +163,7 @@ def test_testing_a_formula_begins_nothing(w, c):
 
 def test_mistakes_are_refused_at_start(w, c):
     for bad in ("STOPLOSS(-500)", "TAKEPROFIT(0)", "TRAILSTOP(100, -1)", "LOCKPROFIT(500, 500)", "LOCKPROFIT(500, 0, 100, 200)", "LEGSTOPLOSS(2, 10)",
-                "LEGSTOPLOSS(0, 10)", "LEGSTOPLOSS(1, 10, rupees)", "FALLFROMTOP(NIFTY, 0)", "TOP(NIFTY)"):
+                "LEGSTOPLOSS(0, 10)", "LEGSTOPLOSS(1, 10, lots)", "TRAILSTOP(10, 0, points)", "LEGGAIN(1, lots)>1", "FALLFROMTOP(NIFTY, 0)", "TOP(NIFTY)"):
         i = w.make([w.leg(c.h1)], [w.rule(bad)])
         assert "exit rule 1" in refused(w.engine.start, i), bad
     i = w.alert([w.rule("STOPLOSS(500)", "alert")], start=False)
@@ -234,12 +235,27 @@ def test_percent_of_nothing_is_an_error_not_a_trigger(w, c):
 
 
 def test_the_algo_s_own_p_and_l_from_its_legs(w, c):
-    """A bought and a sold leg: the sum of their positions' P&L, and their gains by quantity, are the algo's."""
+    """A bought and a sold leg: the sum of their positions' P&L, and their gains, are the algo's."""
     w.price(c.s1, 100)
     i, at = entered(w, c, w.NEVER["when"], legs=[w.leg(c.h1), w.leg(c.s1, "SELL")])
-    same = f"AND(ABS(PNL(LEG(1))+PNL(LEG(2))-ALGOPNL())<0.01, ABS((LEGGAIN(1)+LEGGAIN(2))*{LOT}-ALGOPNL())<0.01, ALGOPNL()<>0)"
+    same = f"AND(ABS(PNL(LEG(1))+PNL(LEG(2))-ALGOPNL())<0.01, ABS(LEGGAIN(1)+LEGGAIN(2)-ALGOPNL())<0.01, ALGOPNL()<>0)"
     w.price(c.h1, at + 12), w.price(c.s1, 93), w.ev.__dict__.update(_positions_at=0), w.step(1)
     assert w.engine.test(i, same)["value"] is True
+
+
+def test_a_leg_s_gain_is_of_its_whole_quantity(w, c):
+    """Of every lot, and with what an order that cut the leg booked; its last value once closed."""
+    i, at = entered(w, c, w.NEVER["when"], legs=[w.leg(c.h1, lots=3)])
+    gain = lambda: w.ev.evaluate("LEGGAIN(1)", i)
+    w.price(c.h1, at + 10), w.step(1)
+    assert gain() == pytest.approx(10 * 3 * LOT)
+    a = w.engine.get(i)
+    w.engine._apply_delta(a, a["legs"][0], at + 10, -LOT)
+    w.price(c.h1, at + 4), w.step(1)
+    assert gain() == pytest.approx(10 * LOT + 4 * 2 * LOT) == w.view(i)["pnl"]
+    w.engine._apply_delta(a, a["legs"][0], at + 4, -2 * LOT)
+    w.engine._set_vars(a)
+    assert gain() == pytest.approx(18 * LOT)
 
 
 # ------------------------------------------------------------------ the guide
