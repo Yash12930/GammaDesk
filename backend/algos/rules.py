@@ -6,7 +6,7 @@ from typing import Optional
 from .. import baskets
 from ..expr.evaluator import LOADING, ExprError
 from ..expr.formula import rule_bool
-from .common import FIRES, RULE_SETS, SENDS, _pick_row, _type_text, AlgoError
+from .common import FIRES, RULE_SETS, SENDS, TRIGGERS, _pick_row, _type_text, AlgoError
 
 
 class Rules:
@@ -15,26 +15,50 @@ class Rules:
         insts = [None if self._expired(l) else self.data.instruments.get(int(l.get("token") or 0)) for l in legs]
         return [f"{i.exchange}:{i.symbol}" if i else None for i in insts]
 
-    def _rule_value(self, a: dict, key: str, n: int, r: dict, dry: bool = False) -> Optional[bool]:
-        """A rule's own condition now: True / False, or None while it can't be worked out (reason in r['error']).
-        A result that isn't TRUE / FALSE (a number) is an error, never "non-zero is TRUE"."""
-        prefix, label, _, _ = RULE_SETS[key]
+    def _rule_value(self, a: dict, owner: str, label: str, r: dict, dry: bool = False) -> Optional[bool]:
+        """A rule's (or trigger's) own condition now: True / False, or None while it can't be worked out (reason in
+        r['error']). A result that isn't TRUE / FALSE (a number) is an error, never "non-zero is TRUE"."""
         try:
-            v = rule_bool(self.ev.evaluate(r["when"], f"{a['id']}:{'check' if dry else ''}{prefix}{n}"))
+            v = rule_bool(self.ev.evaluate(r["when"], f"{a['id']}:{'check' if dry else ''}{owner}"))
             r.update(now=v, error=None)
             return v
         except ExprError as e:
             err = "waiting for prices" if e.code == LOADING else f"{e.code} {e.message}"
             if err != r.get("error") and e.code != LOADING and not dry:
-                self._log(a, f"{label} {n + 1}: {err}", "warn")
+                self._log(a, f"{label}: {err}", "warn")
             r.update(now=None, error=err)
             return None
 
-    def _rule_values(self, a: dict, key: str, dry: bool = False) -> list[Optional[bool]]:
-        """Every rule of a list, each evaluated once. Joined by AND, each rule's value is the AND of all of them
-        (None while any can't be worked out); by OR, each is its own."""
+    @staticmethod
+    def _untriggered(a: dict, key: str) -> bool:
+        """Whether a list has a trigger that hasn't been TRUE yet."""
+        t = a[TRIGGERS[key][0]]
+        return bool(t["when"]) and not t["met"]
+
+    def _triggered(self, a: dict, key: str, dry: bool = False) -> bool:
+        """Whether a list's rules are checked now: it has no trigger, or the trigger is TRUE or has been (once is enough).
+        What its rules trail (TOP() ...) begins at that moment."""
+        if not self._untriggered(a, key):
+            return True
+        field, label = TRIGGERS[key]
+        t, label = a[field], "Trigger" if a["mode"] == "watch" else label
         self._set_vars(a)
-        vals = [self._rule_value(a, key, n, r, dry) for n, r in enumerate(a[key])]
+        if not self._rule_value(a, field, label, t, dry):
+            return False
+        if not dry:
+            t["met"] = True
+            a["marks"] = {}
+            self._log(a, f"{label} is TRUE: {t['when']}" + ("; checking the rules" if a[key] else ""))
+        return True
+
+    def _rule_values(self, a: dict, key: str, dry: bool = False) -> list[Optional[bool]]:
+        """Every rule of a list, each evaluated once; None, and not evaluated, until its trigger has been TRUE. Joined by
+        AND, each rule's value is the AND of all of them (None while any can't be worked out); by OR, each is its own."""
+        if not self._triggered(a, key, dry):
+            return [None] * len(a[key])
+        self._set_vars(a)
+        prefix, label, _, _ = RULE_SETS[key]
+        vals = [self._rule_value(a, f"{prefix}{n}", f"{label} {n + 1}", r, dry) for n, r in enumerate(a[key])]
         if a.get(RULE_SETS[key][3]) == "and" and vals:
             v = None if any(x is None for x in vals) else all(vals)
             vals = [v] * len(vals)
@@ -42,7 +66,7 @@ class Rules:
 
     def _exit_hit(self, a: dict) -> Optional[str]:
         """While entering: why a rule that exits is TRUE now, else None (order / basket rules wait for entry)."""
-        if not any(r["then"] == "exit" for r in a["rules"]):
+        if not self._triggered(a, "rules") or not any(r["then"] == "exit" for r in a["rules"]):
             return None
         vals = self._rule_values(a, "rules")
         every = a.get("exit_join") == "and" and len(a["rules"]) > 1

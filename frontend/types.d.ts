@@ -62,11 +62,16 @@ interface RuleOrder {
 interface FormRule { name: string; when: string; then: Then; times: number | string; stop: boolean; basket: string; actions: RuleOrder[] }
 interface AlgoRule extends FormRule { times: number; fired: number; armed: boolean; now: string | number | boolean | null; error: string | null }
 
+// what a list's rules wait for; met: it has been TRUE since Start. when "": none
+interface AlgoTrigger { when: string; met: boolean; now: boolean | null; error: string | null }
+type RuleKey = "rules" | "entry_rules";
+
 interface LogLine { time: string; msg: string; level: string; notify?: string }
 
 interface Algo {
   id: string; state: AlgoState; created: number; started: number | null; ended: number | null; name: string; description: string; phone: boolean;
   mode: "enter" | "watch"; product: string; legs: AlgoLeg[]; rules: AlgoRule[]; entry_rules: AlgoRule[]; entry_join: "or" | "and"; exit_join: "or" | "and";
+  entry_trigger: AlgoTrigger; exit_trigger: AlgoTrigger;
   log: LogLine[]; orders: object[]; pnl: number | null; peak: number | null; low: number | null; realised: number; exit_reason: string | null;
   sending?: string; seq: number;
   marks?: Record<string, { token: number | null; start: number; high: number; low: number; now: number }>;  // first, highest and lowest value of what a rule trails; token: null for a formula
@@ -85,7 +90,7 @@ interface FormLeg {
 
 interface Form {
   id: string | null; name: string; description: string; phone: boolean; mode: "enter" | "watch"; product: string; legs: FormLeg[]; rules: FormRule[]; entry_rules: FormRule[];
-  entry_join: "or" | "and"; exit_join: "or" | "and";
+  entry_join: "or" | "and"; exit_join: "or" | "and"; entry_trigger: { when: string } | null; exit_trigger: { when: string } | null;
 }
 
 // a tab's state. pos*: open positions by token (posRows: every product's row), when they were read (posAt) and whether that worked (posOk)
@@ -120,7 +125,7 @@ interface FormulaBoxPart {
   numIn(obj: object, key: string, attrs?: object): HTMLElement; textIn(obj: object, key: string, attrs?: object): HTMLElement;
   exprBox(obj: object, key: string, legs?: FormLeg[]): HTMLElement;
 }
-interface RulesPart { secRules(f: Form, key: "rules" | "entry_rules"): HTMLElement; ruleStateText(r: AlgoRule, a: Algo): string }
+interface RulesPart { secRules(f: Form, key: RuleKey): HTMLElement; ruleStateText(r: AlgoRule, a: Algo): string; triggerStateText(a: Algo, key: RuleKey): string }
 interface LivePart { patchLive(): void; loadPositionAverages(force?: boolean): Promise<boolean>; paintDraftLegs(): void }
 
 type Ui = PanelBase & ListPart & FormPart & ActionsPart & DetailPart & LegsPart & InstrumentPart & FormulaBoxPart & RulesPart & LivePart;

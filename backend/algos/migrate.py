@@ -9,6 +9,11 @@ def _rule(when: str, then: str) -> dict:
             "fired": 0, "armed": True, "now": None, "error": None}
 
 
+def _trigger(when: str = "") -> dict:
+    """met: it has been TRUE since Start, so its rules are checked. No formula: no trigger."""
+    return {"when": when, "met": False, "now": None, "error": None}
+
+
 def migrate(a: dict) -> list[str]:
     """Old algos: the built-in entry types and exit rules become custom rules (joined by OR, as before).
     Returns what couldn't be carried over, for the log."""
@@ -29,6 +34,8 @@ def migrate(a: dict) -> list[str]:
     a.setdefault("marks", {})
     a.setdefault("entry_join", "or")
     a.setdefault("exit_join", "or")
+    a.setdefault("entry_trigger", _trigger())
+    a.setdefault("exit_trigger", _trigger())
     en, ex = a.pop("entry", None) or {}, a.pop("exits", None) or {}
     t = en.get("type")
     if t == "time" and en.get("time"):

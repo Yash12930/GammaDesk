@@ -613,6 +613,44 @@ def test_rules_joined_named_and_deleted(p, al):
     assert a.when() == "ALGOPNL()<-1" and "ANY is TRUE" not in p.text("#al-detail")
 
 
+def test_triggers(p, al):
+    """The rules wait for it: typed, saved, shown, taken away."""
+    a = al.new().add()
+    a.btn("+ Add entry trigger")
+    assert "Entry trigger: write its condition" in a.block()
+    a.rule("LTP(NIFTY)>99999"), a.btn("+ Add exit trigger")
+    a.rule("LTP(NIFTY)>99998", 1)
+    assert "no exit rules" in a.block() and a.value() == "now: FALSE"
+    a.btn("+ Add exit rule"), a.rule("LTP(NIFTY)>1", 2)
+    assert not a.block()
+    a.start(), a.state("waiting")
+    assert "Entry: when the entry trigger is TRUE" in p.dialogs[-1] and "Exit trigger: LTP(NIFTY)>99998" in p.dialogs[-1] and "once the exit trigger has been TRUE" in p.dialogs[-1]
+    stat = lambda k: p.js("document.querySelector('#al-detail .rstat[data-trigger=%s]').innerText" % k)
+    p.until(lambda: stat("entry_rules"), lambda t: "FALSE now" in t)
+    assert "Waits for its entry trigger" in p.text("#al-list")
+    a.btn("Square off"), p.click(".modal", "Entry trigger"), p.toast("entry trigger set TRUE")
+    a.state("running"), p.until(lambda: stat("rules"), lambda t: "FALSE now" in t)
+    assert "Exit rules wait for the exit trigger" in p.text("#al-detail")
+    a.btn("Stop"), a.state("stopped")
+    s = a.saved()[0]
+    assert s["entry_trigger"]["when"] == "LTP(NIFTY)>99999" and s["exit_trigger"]["when"] == "LTP(NIFTY)>99998"
+    p.click("#al-detail .rule-card .rc-head .act", None, 0), a.save()
+    assert a.saved()[0]["entry_trigger"]["when"] == "" and a.when() == "LTP(NIFTY)>99998"
+
+
+def test_an_alerts_trigger(p):
+    a = Panel(p, True).new()
+    a.rule("LTP(NIFTY)>1"), a.btn("+ Add trigger")
+    at = p.server.get("/api/optionchain", underlying="NIFTY")["spot"]
+    a.rule(f"LTP(NIFTY)>{at + 500}", 0)
+    a.start(), a.state("active")
+    p.until(lambda: p.text("#at-list"), lambda t: "Waits for its trigger" in t)
+    assert "notified 0/1" in p.text("#at-detail")
+    p.server.get("/test/price", name="NIFTY", p=at + 600)
+    a.state("done")
+    assert "Trigger is TRUE" in a.log() and "has been TRUE" in p.text("#at-detail")
+
+
 def test_a_rule_that_sends_orders(p, al):
     a = al.new().add(2)
     a.pick(1, 1, "26300"), a.row(1, lambda x: x["sym"] == "NIFTY26122926300PE")

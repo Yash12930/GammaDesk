@@ -9,8 +9,8 @@ from .. import baskets
 from ..expr.evaluator import ExprError
 from ..expr.formula import rule_bool
 from .atm import atm_text, clean_atm
-from .common import ACTIVE, BUSY, FIRES, MAX_RULE_TIMES, RULE_SETS, SENDS, _now, _order_type, _whole, AlgoError
-from .migrate import _rule, migrate
+from .common import ACTIVE, BUSY, FIRES, MAX_RULE_TIMES, RULE_SETS, SENDS, TRIGGERS, _now, _order_type, _whole, AlgoError
+from .migrate import _rule, _trigger, migrate
 
 
 class Edit:
@@ -142,6 +142,9 @@ class Edit:
         for key in RULE_SETS:
             for r in objects(body.get(key), key):
                 objects(r.get("actions"), "a rule's actions")
+            field = TRIGGERS[key][0]
+            if body.get(field) is not None and not isinstance(body[field], dict):
+                raise AlgoError(f"{field} must be an object")
 
     def _clean(self, body: dict, old: Optional[dict] = None) -> dict:
         self._shape(body)
@@ -192,8 +195,16 @@ class Edit:
                 a[key] = self._clean_rules(body[key], mode, key, a["legs"])
                 for n in range(MAX_RULE_TIMES):
                     self.ev.reset(f"{a['id']}:{prefix}{n}")
+            field = TRIGGERS[key][0]
+            if body.get(field) is not None:
+                if a["state"] in ACTIVE:
+                    raise AlgoError("stop the algo before changing its rules")
+                when = str(body[field].get("when") or "").strip()
+                if when != a[field]["when"]:  # the same one, if it has been TRUE, still has (Resume goes on with it)
+                    a[field] = _trigger(when)
+                    self.ev.reset(f"{a['id']}:{field}")
         if mode == "watch":
-            a["entry_rules"] = []
+            a["entry_rules"], a["entry_trigger"] = [], _trigger()
         for r in a["rules"]:  # legs changed without the rules
             if any(x.get("leg") is not None and not (x["leg"] < len(a["legs"]) and a["legs"][x["leg"]].get("atm")) for x in r["actions"]):
                 raise AlgoError("a rule's order is on an ATM / LTP leg that was removed; pick its instrument again")

@@ -9,7 +9,8 @@ from .. import baskets
 from ..expr.evaluator import LOADING, ExprError
 from ..expr.formula import rule_bool
 from ..models import order_product
-from .common import ACTIVE, BUSY, FAILED, FILLED, RULE_SETS, SENDS, _Abandon, _ids, _now, _pick_row, AlgoError
+from .common import ACTIVE, BUSY, FAILED, FILLED, RULE_SETS, SENDS, TRIGGERS, _Abandon, _ids, _now, _pick_row, AlgoError
+from .migrate import _trigger
 
 
 class Control:
@@ -23,7 +24,7 @@ class Control:
             a = self.get(algo_id)
             if a.get("_busy"):
                 raise AlgoError(BUSY)
-            saved = copy.deepcopy({k: a.get(k) for k in ("legs", "rules", "pnl", "peak", "low", "realised", "state", "orders", "marks")})
+            saved = copy.deepcopy({k: a.get(k) for k in ("legs", "rules", "pnl", "peak", "low", "realised", "state", "orders", "marks", "entry_trigger", "exit_trigger")})
             try:
                 return self._start(a)
             except AlgoError:
@@ -39,10 +40,12 @@ class Control:
         if a["mode"] == "watch":
             if not xrs:
                 raise AlgoError("add a rule")
-            if not a["legs"] and any(re.search(r"\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b", r["when"], re.I) for r in xrs):
+            if not a["legs"] and any(re.search(r"\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b", r["when"], re.I) for r in [*xrs, a["exit_trigger"]]):
                 raise AlgoError("TAKEPROFIT, STOPLOSS, TRAILSTOP and LOCKPROFIT go by the P&L of the alert's legs: add legs, or use PNL() for your positions")
         elif not a["legs"] and not any(r["then"] in SENDS for r in ers + xrs):
             raise AlgoError("add legs, or a rule that sends orders or executes a basket")
+        if a["exit_trigger"]["when"] and not xrs:
+            raise AlgoError("the exit trigger has no exit rules to start: add one, or remove the trigger")
         open_legs = [l for l in a["legs"] if l["status"] == "open"]
         # resume only if it had entered; an algo stopped while waiting starts over
         entered = any(l.get("entry_order") or l.get("adjust_order") for l in a["legs"])
@@ -54,19 +57,27 @@ class Control:
                     self._set_contract(a, n, *self.atm_contract(l["atm"]))
         self._set_vars(a)
         for key, (_, label, _, _) in RULE_SETS.items():  # a mistake in a formula is refused now, not found later
+            field, name = TRIGGERS[key]
+            name = "Trigger" if a["mode"] == "watch" else name
             for n, r in enumerate(a[key]):
                 if r["then"] == "basket" and not baskets.get(r["basket"]):
                     raise AlgoError(f"{label.lower()} {n + 1}: its basket was deleted; pick another")
+            for what, when in [(name, a[field]["when"]), *((f"{label} {n + 1}", r["when"]) for n, r in enumerate(a[key]))]:
+                if not when:  # no trigger
+                    continue
                 try:
-                    rule_bool(self.ev.evaluate(r["when"], f"{a['id']}:check"))
+                    rule_bool(self.ev.evaluate(when, f"{a['id']}:check"))
                 except ExprError as e:
                     if e.code != LOADING:
-                        raise AlgoError(f"{label.lower()} {n + 1}: {e.code} {e.message}")
+                        raise AlgoError(f"{what.lower()}: {e.code} {e.message}")
         if not resuming:  # a fresh run: every rule may fire again
             for key, (prefix, _, _, _) in RULE_SETS.items():
                 for n, r in enumerate(a[key]):
                     r.update(fired=0, armed=True, now=None, error=None)
                     self.ev.reset(f"{a['id']}:{prefix}{n}")
+                field = TRIGGERS[key][0]
+                a[field] = _trigger(a[field]["when"])
+                self.ev.reset(f"{a['id']}:{field}")
             a["orders"] = []
             self._reset_marks(a)
         if a["mode"] == "watch":
@@ -96,17 +107,18 @@ class Control:
             legs_send = any(l["status"] == "pending" or l.get("adjust") for l in a["legs"])
             if not legs_send and not ers and not xrs:
                 raise AlgoError("nothing to do: no orders to send and no rules")
-            if not ers:
+            if not ers and not a["entry_trigger"]["when"]:
                 self._refuse_if_exit_met(a)
         a["_prev"] = {}
         a["started"], a["ended"] = _now(), None
         self.data.subscribe([l["token"] for l in a["legs"] if not self._expired(l)])
         if a["mode"] == "watch":
-            how = "checking its rules"
+            how = "waiting for its trigger" if self._untriggered(a, "rules") else "checking its rules"
         elif a["state"] == "running":
-            how = "monitoring"
+            how = "monitoring" + ("; waiting for the exit trigger" if self._untriggered(a, "rules") else "")
         else:
-            how = "waiting for the entry rules" if ers else "entering now"
+            how = ("waiting for the entry trigger" if self._untriggered(a, "entry_rules") else
+                   "waiting for the entry rules" if ers else "entering now")
         n_held = sum(1 for l in a["legs"] if l.get("held") and l["status"] == "open")
         if n_held and a["state"] == "waiting":
             n_adj = sum(1 for l in a["legs"] if l.get("adjust"))
@@ -162,7 +174,7 @@ class Control:
         or running. None (a watch algo, no rules, or not checking them): Square off exits at market instead."""
         if a["mode"] != "enter" or a["state"] not in ("waiting", "running"):
             return []
-        out = ["entry"] if a["state"] == "waiting" and a["entry_rules"] else []
+        out = ["entry"] if a["state"] == "waiting" and (a["entry_rules"] or a["entry_trigger"]["when"]) else []
         return out + (["exit"] if a["rules"] else [])
 
     def exit_now(self, algo_id: str, which: Optional[str] = None) -> dict:
@@ -191,7 +203,7 @@ class Control:
     def _force(self, a: dict, which: str) -> None:
         """Square off by the rules: every entry (or exit) rule is TRUE now, once: they act as they would."""
         if which == "entry":
-            self._log(a, "Square off: entry rules set TRUE", "warn")
+            self._log(a, f"Square off: entry {'rules' if a['entry_rules'] else 'trigger'} set TRUE", "warn")
             res = self._fire(a, "entry_rules", [True] * len(a["entry_rules"]), force=True)
             if res and res.startswith("stop: "):
                 self._set_stopped(a, f"{res[6:]}. Open legs are left as they are")

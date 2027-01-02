@@ -77,6 +77,7 @@ export function legsPart(ui) {
   /** @param {Form} f */
   function removeLeg(f, i) {
     f.legs.splice(i, 1);
+    for (const t of [f.entry_trigger, f.exit_trigger]) if (t) t.when = withoutLeg(t.when, i);
     for (const r of [...f.rules, ...f.entry_rules]) {
       r.when = withoutLeg(r.when, i);
       for (const x of r.actions) {

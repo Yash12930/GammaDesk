@@ -35,11 +35,17 @@ export const withoutLeg = (when, i) => when.replace(LEG_REF, (m, f, n) => (Numbe
 // formulas that go by the P&L of the algo's legs
 export const LEGS_PNL = /\b(ALGO(PNL|PEAK)|TAKEPROFIT|STOPLOSS|TRAILSTOP|LOCKPROFIT)\b/i;
 
+// a list's trigger: its rules aren't checked until it has been TRUE
+/** @param {RuleKey} key @returns {"entry_trigger" | "exit_trigger"} */
+export const triggerKey = (key) => (key === "entry_rules" ? "entry_trigger" : "exit_trigger");
+/** @param {Algo} a @param {RuleKey} key */
+export const untriggered = (a, key) => { const t = a[triggerKey(key)]; return !!t?.when && !t.met; };
+
 // Square off sets the entry / exit rules TRUE while an Enter algo checks them (as the server's force_options)
 /** @param {Algo} a */
 export const forceOptions = (a) => {
   if (!a || a.mode !== "enter" || !["waiting", "running"].includes(a.state)) return [];
-  return [...(a.state === "waiting" && a.entry_rules?.length ? ["entry"] : []), ...(a.rules?.length ? ["exit"] : [])];
+  return [...(a.state === "waiting" && (a.entry_rules?.length || a.entry_trigger?.when) ? ["entry"] : []), ...(a.rules?.length ? ["exit"] : [])];
 };
 
 // ... otherwise it exits at market: entering, or holding open legs (or left some open when it finished)
@@ -82,6 +88,7 @@ export const pickRow = (rows, product) => rows.find((p) => String(p.product || "
 /** @param {Algo} a */
 export function entryText(a) {
   const ers = a.mode === "enter" ? a.entry_rules || [] : [];
+  if (a.mode === "enter" && untriggered(a, "entry_rules")) return "Waits for its entry trigger";
   if (!ers.length) return "Enters at Start";
   const join = a.entry_join === "and" ? "all" : "any";
   return ers.length === 1 ? "Waits for its entry rule" : `Waits for ${join} of ${ers.length} entry rules`;
@@ -112,6 +119,7 @@ export function toForm(a) {
       order_type: l.order_type || "MARKET", price: l.price || 0, trigger_price: l.trigger_price || 0 })),
     rules: (a.rules || []).map(ruleForm), entry_rules: (a.entry_rules || []).map(ruleForm),
     entry_join: a.entry_join || "or", exit_join: a.exit_join || "or",
+    entry_trigger: a.entry_trigger?.when ? { when: a.entry_trigger.when } : null, exit_trigger: a.exit_trigger?.when ? { when: a.exit_trigger.when } : null,
   };
 }
 

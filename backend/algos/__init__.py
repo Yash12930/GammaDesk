@@ -14,6 +14,9 @@ acts on its own) or AND (every rule acts once all of them are TRUE at the same t
   No entry rules: it enters at Start. No rule that enters: it enters once every entry rule has fired.
 - Exit rules (checked after entry): exit (square off every leg), send orders, or execute a basket.
   No exit rules: it is done once the entry orders fill, and your positions are left as they are.
+- A list can have a trigger ("entry_trigger", "exit_trigger": a formula): none of its rules is checked until that has been
+  TRUE once ("met", saved with the algo). The entry trigger is watched from Start, the exit trigger from entry, an alert's
+  (its exit_trigger) from Start. An entry trigger without entry rules: it enters when the trigger is TRUE.
 So: entry + exit, entry only, exit only, or neither (direct: the legs' orders go out at Start).
 
 An order rule fires up to N times; after firing it waits for its condition to go FALSE before it can fire
@@ -21,7 +24,8 @@ again. Orders go to the broker as they are and the broker nets them into your po
 the algo's legs also updates that leg once it fills. TAKEPROFIT(), STOPLOSS(), TRAILSTOP() and
 LOCKPROFIT() go by this algo's P&L (older rules: ALGOPNL(), and ALGOPEAK(), its highest since entry). For TOP(), BOTTOM()
 and FALLFROMTOP() ... the algo keeps the first, highest and lowest value of each instrument or formula ("marks"), and each leg its best
-price ("best"): from Start for the entry rules, anew from entry for the exit rules, saved with the algo.
+price ("best"): from Start for the entry rules, anew from entry for the exit rules, saved with the algo. The marks also begin
+anew when a trigger is TRUE.
 
 A new leg is either one contract, or an ATM leg ("atm": underlying, CE / PE, strike steps from ATM, an expiry or the
 nearest): its contract follows the underlying until entry and is worked out once more right before the orders go
@@ -51,7 +55,7 @@ Safety
   back; if one can't be, the long legs are kept as its hedge. An exit not filled in EXIT_WAIT seconds is cancelled
   and sent again, MAX_EXIT_RETRIES in all.
 - Start is refused if a formula has a mistake (a rule must be TRUE or FALSE, not a number), or (with no entry
-  rules) if a rule that exits is already TRUE.
+  rules or trigger) if a rule that exits is already TRUE and no trigger holds it back.
 - Orders are sent without holding the engine lock, so a slow broker call doesn't block Stop or Square off, nor (a
   batch) the other algos.
   Those bump the algo's generation: a step already sending sends nothing more. Edit / Delete wait for it.

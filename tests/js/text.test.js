@@ -81,6 +81,8 @@ test("which of a contract's positions a held leg is", () => {
 test("how it enters", () => {
   eq(T.entryText(algo()), "Enters at Start"); eq(T.entryText(algo({ entry_rules: [rule] })), "Waits for its entry rule");
   eq(T.entryText(algo({ entry_rules: [rule, rule], entry_join: "and" })), "Waits for all of 2 entry rules"); eq(T.entryText(algo({ entry_rules: [rule, rule] })), "Waits for any of 2 entry rules");
+  const trig = (met) => ({ entry_rules: [rule], entry_trigger: { when: "1=1", met } });
+  eq(T.entryText(algo(trig(false))), "Waits for its entry trigger"); eq(T.entryText(algo(trig(true))), "Waits for its entry rule");
   eq(T.entryText(algo({ mode: "watch", entry_rules: [rule] })), "Enters at Start"); eq(T.entryText({ mode: "enter" }), "Enters at Start");
 });
 

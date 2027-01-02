@@ -223,7 +223,8 @@ def test_a_formula_s_top_outlasts_a_restart_and_an_error_beside_it(w, c):
 
 def test_another_contract_in_a_leg_is_not_a_fall(w, c):
     """The legs' premium together: when an ATM leg moves to another strike before entry its top begins again."""
-    a = {"marks": {"LTP(LEG(1))": {"token": None}, "PNL()": {"token": None}, "NFO:X": {"token": 5}}, "id": "x", "legs": [w.leg(c.h1)], "rules": [], "entry_rules": []}
+    a = {"marks": {"LTP(LEG(1))": {"token": None}, "PNL()": {"token": None}, "NFO:X": {"token": 5}}, "id": "x", "legs": [w.leg(c.h1)], "rules": [], "entry_rules": [],
+         "entry_trigger": {"when": "", "met": False}, "exit_trigger": {"when": "", "met": False}}
     a["legs"][0].update(side="BUY", lots=1)
     w.engine._set_contract(a, 0, c.h2, c.h2.strike)
     assert list(a["marks"]) == ["PNL()", "NFO:X"]

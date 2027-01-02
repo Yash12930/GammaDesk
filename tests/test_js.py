@@ -64,7 +64,8 @@ def test_the_server_sends_what_the_types_say(w, client, tmp_path):
     w.price(a, 100), w.price(b, 90), w.price(s, 3000), w.hold(b, 65)
     order = w.order(a, "SELL")
     seen = [w.view(w.make([w.leg(a), w.leg(b, held=True), w.atm("PE"), w.by_ltp(">=", 50)], [w.rule("LTP(TCS)>1", then="orders", actions=[order, w.order(a, "CLOSE", 0)])]))]
-    i = w.algo([w.leg(a), w.leg(b, held=True, side="SELL"), w.atm("CE", 2)], [w.rule("LTP(TCS)>3100")], [w.rule("LTP(TCS)>3050", then="enter")], entry_join="and", exit_join="and", description="d")
+    i = w.algo([w.leg(a), w.leg(b, held=True, side="SELL"), w.atm("CE", 2)], [w.rule("LTP(TCS)>3100")], [w.rule("LTP(TCS)>3050", then="enter")], entry_join="and", exit_join="and", description="d",
+               entry_trigger={"when": "LTP(TCS)>3040"}, exit_trigger={"when": "LTP(TCS)>3100"})
     seen.append(w.view(i))
     w.price(s, 3060), w.step()
     seen.append(w.view(i))
@@ -161,6 +162,7 @@ def test_what_an_algo_allows_now(w):
     w.step(3), look(i)
     j = w.alert([w.rule("1=2", then="alert")], [w.leg(a)])
     look(j)
+    look(w.algo([w.leg(a)], [], entry_trigger={"when": "LTP(TCS)>9999"}))
     got = js("algos/text.js", "d.map((a) => [m.forceOptions(a), m.resumable(a)])", [v for v, _, _ in views])
     assert got == [[f, r] for _, f, r in views]
     assert {v["state"] for v, _, _ in views} >= {"draft", "waiting", "stopped", "running", "done"} and any(r for _, _, r in views)

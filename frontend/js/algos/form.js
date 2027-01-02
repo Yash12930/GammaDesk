@@ -2,7 +2,7 @@
 import { ltpLimit, api } from "../api.js";
 import { toast, instLabel, int, isWhole, orderPxProblem } from "../fmt.js";
 import { showPanel } from "../layout.js";
-import { newRule, legsEditable, twice, legText, actionProblem, ACTIVE, legBody, toForm, LEG_REF } from "./text.js";
+import { newRule, legsEditable, twice, legText, actionProblem, ACTIVE, legBody, toForm, triggerKey, LEG_REF } from "./text.js";
 
 /** @param {Ui} ui @returns {FormPart} */
 export function formPart(ui) {
@@ -14,7 +14,7 @@ export function formPart(ui) {
   function newAlgo() {
     if (A.dirty && !confirm("Discard unsaved changes?")) return;
     A.sel = null; A.dirty = true; A.picker = null; A.descOpen = false;
-    A.form = { id: null, name: newName(), description: "", phone: false, mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or" };
+    A.form = { id: null, name: newName(), description: "", phone: false, mode: MODE, product: "NRML", legs: [], rules: isAlerts ? [newRule("alert")] : [], entry_rules: [], entry_join: "or", exit_join: "or", entry_trigger: null, exit_trigger: null };
     ui.renderList();
     ui.renderDetail();
   }
@@ -73,6 +73,8 @@ export function formPart(ui) {
     return mode === "enter" && !l.atm ? orderPxProblem(l, l.tick_size) : "";
   }
 
+  const noLeg = (when) => [...when.matchAll(LEG_REF)].some((m) => Number(m[2]) === 0);
+
   // every bad box of the form, naming its leg / rule
   /** @param {Form} f */
   function formProblems(f) {
@@ -82,11 +84,14 @@ export function formPart(ui) {
       if (p) out.push(`Leg ${i + 1} ${legText(l)}: ${p}`);
       else if (same && f.legs.indexOf(same) < i) out.push(`Leg ${i + 1} ${legText(l)}: the same as leg ${f.legs.indexOf(same) + 1}`);
     });
-    for (const key of f.mode === "enter" ? ["entry_rules", "rules"] : ["rules"]) {
+    for (const key of /** @type {RuleKey[]} */ (f.mode === "enter" ? ["entry_rules", "rules"] : ["rules"])) {
       const label = key === "entry_rules" ? "Entry rule" : f.mode === "watch" ? "Rule" : "Exit rule";
+      const t = f[triggerKey(key)], trig = key === "entry_rules" ? "Entry trigger" : f.mode === "watch" ? "Trigger" : "Exit trigger";
+      if (t && !t.when.trim()) out.push(`${trig}: write its condition`);
+      if (t && noLeg(t.when)) out.push(`${trig}: leg 0 in the formula is a leg that was removed`);
       f[key].forEach((r, n) => {
         if (!isWhole(r.times) || Number(r.times) > 100) out.push(`${label} ${n + 1}: fire 1 to 100 times`);
-        if ([...r.when.matchAll(LEG_REF)].some((m) => Number(m[2]) === 0)) out.push(`${label} ${n + 1}: leg 0 in the formula is a leg that was removed`);
+        if (noLeg(r.when)) out.push(`${label} ${n + 1}: leg 0 in the formula is a leg that was removed`);
         if (r.then === "orders") r.actions.forEach((x) => { const p = actionProblem(x); if (p) out.push(`${label} ${n + 1} ${x.symbol || "order"}: ${p}`); });
       });
     }
@@ -126,6 +131,7 @@ export function formPart(ui) {
       body.rules = f.rules.map((r) => out(r, r.then));
       body.entry_rules = f.mode === "enter" ? f.entry_rules.map((r) => out(r, r.then)) : [];
       body.entry_join = f.entry_join; body.exit_join = f.exit_join;
+      body.entry_trigger = { when: f.entry_trigger?.when || "" }; body.exit_trigger = { when: f.exit_trigger?.when || "" };
     }
     if (legsEditable(ui.current())) body.legs = f.legs.map(legBody);
     return body;
@@ -142,6 +148,7 @@ export function formPart(ui) {
       const lost = (body.legs || []).flatMap((l, i) => ((a.legs[i]?.order_type || "MARKET") !== l.order_type ? [a.legs[i]?.symbol || `leg ${i + 1}`] : []));
       if ((body.legs || []).some((l, i) => l.atm && l.atm.op !== a.legs[i]?.atm?.op || l.atm && !a.legs[i]?.atm)) toast("Saved, but the server didn't keep ATM / LTP. Restart the server: it is running older code.", "err");
       if (body.description.trim() && !a.description) toast("Saved, but the server didn't keep the description. Restart the server: it is running older code.", "err");
+      if ((body.entry_trigger?.when && !a.entry_trigger?.when) || (body.exit_trigger?.when && !a.exit_trigger?.when)) toast("Saved, but the server didn't keep the trigger. Restart the server: it is running older code.", "err");
       if (body.phone && !a.phone) toast("Saved, but the server didn't keep Ring my phone. Restart the server: it is running older code.", "err");
       if (lost.length) toast(`Saved, but the server didn't keep the order type of ${lost.join(", ")}. Restart the server: it is running older code.`, "err");
       ui.upsert(a);

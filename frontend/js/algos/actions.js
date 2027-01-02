@@ -4,7 +4,7 @@ import { getBaskets, marginFor, marginShort, TOGETHER } from "../baskets.js";
 import { px, int, expiryLabel, toast, pick } from "../fmt.js";
 import { getOrderMode } from "../orders.js";
 import { askNotify } from "./notify.js";
-import { basketName, actionText, vsLtp, resumable, signedQty, pickRow, orderProduct, atmText, typeText, toForm, forceOptions } from "./text.js";
+import { basketName, actionText, vsLtp, resumable, signedQty, pickRow, orderProduct, atmText, typeText, toForm, forceOptions, untriggered } from "./text.js";
 
 /** @param {Ui} ui @returns {ActionsPart} */
 export function actionsPart(ui) {
@@ -38,6 +38,14 @@ export function actionsPart(ui) {
     return out;
   }
 
+  // a list's trigger, and whether it is TRUE now
+  async function triggerLine(label, t) {
+    if (!t) return [];
+    let now = "";
+    try { const r = await api("/api/expr/test", { method: "POST", body: ui.testBody(t.when) }); now = r.ok && r.value === true ? "  ⚠ TRUE NOW" : ""; } catch { /* the server checks it too */ }
+    return [`${label} trigger: ${t.when}${now}`];
+  }
+
   // Start: saves unsaved edits first, then confirms exactly what the server will do with the saved algo, then starts it.
   // The editor is locked from the first click to the end (guarded); an edit that still got in stops the start.
   async function startAlgo() {
@@ -52,9 +60,10 @@ export function actionsPart(ui) {
     } else if (resumable(a)) {
       // the server's resume: the open legs as they are, no entry orders, rule fired counts kept
       const open = a.legs.filter((l) => l.status === "open").map((l) => `${signedQty(l.qty)} ${l.symbol}${l.product ? ` ${l.product}` : ""}`);
-      const rules = await ruleLines("Exit rule", f.rules, a.rules);
+      const waits = untriggered(a, "rules");
+      const rules = [...(waits ? await triggerLine("Exit", f.exit_trigger) : []), ...await ruleLines("Exit rule", f.rules, a.rules)];
       const exit = !f.rules.length ? `No exit rules: it finishes at once and leaves the legs open`
-        : `Exit rules are checked again (${f.rules.length > 1 ? `${f.exit_join === "and" ? "ALL" : "ANY"} of ${f.rules.length}` : "1 rule"})`;
+        : `Exit rules are checked again (${f.rules.length > 1 ? `${f.exit_join === "and" ? "ALL" : "ANY"} of ${f.rules.length}` : "1 rule"})${waits ? ", once the exit trigger has been TRUE" : ""}`;
       text = `Resume "${f.name}"?\n\nMonitoring resumes for its open legs:\n  ${open.join("\n  ")}\n\n`
         + `No entry orders are sent. ${exit}.`
         + (rules.length ? `\n\n${rules.join("\n")}` : "")
@@ -81,11 +90,12 @@ export function actionsPart(ui) {
         return `${base} ${heldProd(l)}${ltp} (you hold ${signedQty(held)} → ${after ? signedQty(after) : "flat"}${sliced(l, q)})`;
       };
       const orders = [...f.legs].sort((x, y) => Number(x.side !== "BUY") - Number(y.side !== "BUY")).map(legLine);  // sent buys first
-      const rules = [...await ruleLines("Entry rule", f.entry_rules), ...await ruleLines("Exit rule", f.rules)];
+      const rules = [...await triggerLine("Entry", f.entry_trigger), ...await ruleLines("Entry rule", f.entry_rules),
+        ...await triggerLine("Exit", f.exit_trigger), ...await ruleLines("Exit rule", f.rules)];
       const lines = [
-        `Entry: ${f.entry_rules.length ? `when ${joinText(f.entry_rules, f.entry_join, "entry")} TRUE` : "now, at Start"}`,
+        `Entry: ${f.entry_rules.length ? `when ${joinText(f.entry_rules, f.entry_join, "entry")} TRUE${f.entry_trigger ? ", once the entry trigger has been TRUE" : ""}` : f.entry_trigger ? "when the entry trigger is TRUE" : "now, at Start"}`,
         f.legs.length ? `Legs' orders at entry, buys first:\n  ${orders.join("\n  ")}${orders.length > 1 ? `\n${TOGETHER} The algo then stops.` : ""}` : "No legs",
-        `Exit: ${f.rules.length ? `when ${joinText(f.rules, f.exit_join, "exit")} TRUE` : "none; done once the orders fill, positions left as they are"}`,
+        `Exit: ${f.rules.length ? `when ${joinText(f.rules, f.exit_join, "exit")} TRUE${f.exit_trigger ? ", once the exit trigger has been TRUE" : ""}` : "none; done once the orders fill, positions left as they are"}`,
       ];
       text = `Start "${f.name}"?\n\n${lines.join("\n")}${rules.length ? `\n\n${rules.join("\n")}` : ""}\n\nUsing ${where()}.`;
     }
@@ -125,20 +135,20 @@ export function actionsPart(ui) {
     if (opts.length) {
       const join = (rules, j) => rules.length > 1 ? `${rules.length} rules, ${j === "and" ? "ALL" : "ANY"}` : "1 rule";
       const which = opts.length === 1 ? opts[0] : await pick(`Square off "${a.name}": set which rules TRUE?`, [
-        { value: "entry", label: "Entry rules", note: join(a.entry_rules, a.entry_join) },
+        a.entry_rules.length ? { value: "entry", label: "Entry rules", note: join(a.entry_rules, a.entry_join) } : { value: "entry", label: "Entry trigger", note: "enters now" },
         { value: "exit", label: "Exit rules", note: join(a.rules, a.exit_join) }]);
       if (!which) return;
-      const rules = which === "entry" ? a.entry_rules : a.rules;
+      const rules = which === "entry" ? a.entry_rules : a.rules, what = rules.length ? `${which} rules` : `${which} trigger`;
       const does = rules.map((r, n) => `${which === "entry" ? "Entry" : "Exit"} rule ${n + 1}: ${r.then === "enter" ? "enter" : r.then === "exit" ? "exit (square off every leg)"
         : r.then === "basket" ? `execute basket "${basketName(r.basket)}"` : r.actions.map((x) => actionText(x) + vsLtp(x, x.side)).join(", ")}`);
       if (which === "entry" && !rules.some((r) => r.then === "enter") && a.legs.length) does.push("then enter: place the legs' orders");
-      if (!confirm(`Set the ${which} rules of "${a.name}" TRUE now?\n\n${does.join("\n")}`)) return;
+      if (!confirm(`Set the ${what} of "${a.name}" TRUE now?\n\n${does.join("\n")}`)) return;
       try {
         const r = await api(`/api/algos/${a.id}/exit`, { method: "POST", body: { which } });
         ui.upsert(r);
         if (A.sel === r.id && !A.dirty) A.form = toForm(r);
         ui.renderList(); if (A.sel === r.id && !A.dirty) ui.renderDetail();
-        toast(`"${a.name}": ${which} rules set TRUE`, "ok");
+        toast(`"${a.name}": ${what} set TRUE`, "ok");
       } catch (e) { toast(e.message, "err"); await ui.reloadAlgos(); }
       return;
     }

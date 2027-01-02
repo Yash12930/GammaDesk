@@ -21,6 +21,8 @@ BUSY = "orders for this algo are going out right now; try again in a moment"
 # rule lists: key -> (evaluator owner prefix, label, what "then" can be besides orders / basket, join key)
 RULE_SETS = {"entry_rules": ("erule", "Entry rule", "enter", "entry_join"),
              "rules": ("rule", "Exit rule", "exit", "exit_join")}
+# what a list's rules wait for before they are checked: key -> (field of the algo, label)
+TRIGGERS = {"entry_rules": ("entry_trigger", "Entry trigger"), "rules": ("exit_trigger", "Exit trigger")}
 SENDS = ("orders", "basket")
 FIRES = SENDS + ("alert",)   # fire up to N times; "alert": an alert's plain notification
 ORDER_TYPES = ("MARKET", "LIMIT", "SL", "SL-M")

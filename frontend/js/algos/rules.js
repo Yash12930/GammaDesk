@@ -3,7 +3,7 @@ import { api } from "../api.js";
 import { getBaskets } from "../baskets.js";
 import { el, isLotQty, instLabel, sideSelect } from "../fmt.js";
 import { typing } from "../typing.js";
-import { ACTIVE, seg, newRule, needTrig, legText } from "./text.js";
+import { ACTIVE, seg, newRule, needTrig, legText, triggerKey } from "./text.js";
 
 /** @param {Ui} ui @returns {RulesPart} */
 export function rulesPart(ui) {
@@ -63,6 +63,15 @@ export function rulesPart(ui) {
         el("div", { class: "rc-lbl" }, "Then"),
         thenSel, ...body);
     });
+    const tk = triggerKey(key), trig = f[tk];
+    const trigger = trig ? el("div", { class: "rule-card" },
+      el("div", { class: "rc-head" }, el("b", {}, isAlerts ? "Trigger" : entry ? "Entry trigger" : "Exit trigger"),
+        el("span", { class: "rstat", "data-trigger": key }, a && a.id === f.id ? triggerStateText(a, key) : ""), el("span", { class: "spacer" }),
+        el("button", { class: "act", title: "Remove the trigger", onclick: () => { f[tk] = null; ui.touch(); ui.renderDetail(); } }, "×")),
+      el("div", { class: "help" }, isAlerts ? "The rules are checked only once this has been TRUE, from Start."
+        : entry ? `${rules.length ? "The entry rules are checked only once this has been TRUE" : "Enters once this is TRUE"}, from Start.`
+          : "The exit rules, stop losses too, are checked only once this has been TRUE, from entry."),
+      ui.exprBox(trig, "when", f.legs)) : null;
     const help = entry
       ? "Checked until entry. TRUE: enter (the legs' orders), send orders, or execute a basket. None: enters at Start."
       : isAlerts
@@ -73,8 +82,9 @@ export function rulesPart(ui) {
       el("div", { class: "help" }, help),
       rules.length > 1 ? el("div", { class: "rule-join" }, el("span", { class: "muted" }, isAlerts ? "Notify when" : "Act when"),
         seg([["or", "ANY is TRUE (OR)"], ["and", "ALL are TRUE (AND)"]], f[join], (v) => { f[join] = v; ui.touch(); ui.renderDetail(); }, !editable)) : null,
-      el("fieldset", { class: "plain", disabled: !editable }, ...cards,
-        el("button", { class: "btn small", style: "margin-top:8px", onclick: () => { rules.push(newRule(act)); ui.touch(); ui.renderDetail(); } }, `+ Add ${label.toLowerCase()}`)));
+      el("fieldset", { class: "plain", disabled: !editable }, trigger, ...cards,
+        el("button", { class: "btn small", style: "margin-top:8px", onclick: () => { rules.push(newRule(act)); ui.touch(); ui.renderDetail(); } }, `+ Add ${label.toLowerCase()}`),
+        trig ? null : el("button", { class: "btn small", style: "margin:8px 0 0 8px", title: "A condition the rules wait for before they are checked", onclick: () => { f[tk] = { when: "" }; ui.touch(); ui.renderDetail(); } }, `+ Add ${isAlerts ? "" : entry ? "entry " : "exit "}trigger`)));
   }
 
   // one order of a custom rule: instrument (a leg, or any other), BUY / SELL / close, quantity in units
@@ -133,5 +143,13 @@ export function rulesPart(ui) {
     return [`${isAlerts ? "notified" : "fired"} ${r.fired}/${r.times}`, left, now].filter(Boolean).join(" · ");
   }
 
-  return { secRules, ruleStateText };
+  /** @param {Algo} a @param {RuleKey} key */
+  function triggerStateText(a, key) {
+    const t = a[triggerKey(key)];
+    if (!t?.when || a.state === "draft") return "";
+    if (t.met) return "has been TRUE";
+    return !ACTIVE.includes(a.state) ? "" : t.error ? `⚠ ${t.error}` : t.now === false ? "FALSE now · rules not checked yet" : "";
+  }
+
+  return { secRules, ruleStateText, triggerStateText };
 }

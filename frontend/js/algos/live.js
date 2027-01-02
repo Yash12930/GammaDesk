@@ -1,7 +1,7 @@
 // Prices, P&L and states painted onto the page without redrawing it.
 import { api, Feed } from "../api.js";
 import { px, signed, cls, el, sided } from "../fmt.js";
-import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, LEGS_PNL, entryText } from "./text.js";
+import { toForm, signedQty, sideQty, pickRow, orderProduct, ACTIVE, LEG_STATUS, LEGS_PNL, entryText, untriggered } from "./text.js";
 
 /** @param {Ui} ui @returns {LivePart} */
 export function livePart(ui) {
@@ -31,8 +31,11 @@ export function livePart(ui) {
     ui.followAtm(a);
     const live = $("live");
     if (live) paintLive(live, a);
-    for (const key of ["rules", "entry_rules"])
+    for (const key of /** @type {RuleKey[]} */ (["rules", "entry_rules"])) {
+      const t = $("detail").querySelector(`.rstat[data-trigger="${key}"]`);
+      if (t) t.textContent = ui.triggerStateText(a, key);
       (a[key] || []).forEach((r, n) => { const s = $("detail").querySelector(`.rstat[data-rule="${key}:${n}"]`); if (s) s.textContent = ui.ruleStateText(r, a); });
+    }
     const legs = $("legs");
     if (legs) for (const [i, fl] of A.form.legs.entries()) {
       const l = ui.serverLeg(fl, a), tr = legs.querySelector(`tr[data-i="${i}"]`);
@@ -127,10 +130,11 @@ export function livePart(ui) {
       const known = !f.legs.some((l) => l.held) || A.posQty;  // held legs: wait for the positions
       if (isAlerts) {
         if (!f.rules.length) blocked.push("No rules: add one");
-        else if (!f.legs.length && f.rules.some((r) => LEGS_PNL.test(r.when))) blocked.push("The algo's P&L, target and stops need legs. For your positions without legs: PNL()");
+        else if (!f.legs.length && [...f.rules, f.exit_trigger].some((r) => r && LEGS_PNL.test(r.when))) blocked.push("The algo's P&L, target and stops need legs. For your positions without legs: PNL()");
       }
       else if (!f.legs.length) { if (anyRules && !ruleSends) blocked.push("No legs: add legs, or a rule that sends orders or executes a basket"); }
       else if (known && !legSends && !anyRules) blocked.push("Nothing to do: no orders to send and no rules");
+      if (!isAlerts && f.exit_trigger && !f.rules.length) blocked.push("The exit trigger has no exit rules: add one, or remove the trigger");
     }
     // say it in plain sight, not just on hover: these legs stop the algo from starting
     const warn = $("block");
@@ -182,6 +186,7 @@ export function livePart(ui) {
     }
     const notes = [];
     if (a.state === "waiting") notes.push(entryText(a));
+    if (["entering", "running"].includes(a.state) && untriggered(a, "rules")) notes.push(isAlerts ? "Waits for its trigger" : "Exit rules wait for the exit trigger");
     if (a.exit_reason && ["exiting", "done", "stopped"].includes(a.state)) notes.push(isAlerts ? `Ended: ${a.exit_reason}` : `Exit reason: ${a.exit_reason}`);
     if (notes.length) kids.push(el("div", { class: "reason" }, notes.join(" · ")));
     box.replaceChildren(...kids);

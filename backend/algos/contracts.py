@@ -5,7 +5,7 @@ import re
 from typing import Optional
 
 from .atm import _to_tick, atm_chain, atm_pick, atm_text, price_pick
-from .common import CHAIN_WAIT, FRESH_SECONDS, RULE_SETS, _now, AlgoError, log
+from .common import CHAIN_WAIT, FRESH_SECONDS, RULE_SETS, TRIGGERS, _now, AlgoError, log
 
 
 class Contracts:
@@ -51,6 +51,9 @@ class Contracts:
                                  tick_size=getattr(inst, "tick_size", 0) or 0.05)
                 if re.search(r"\bLEG\s*\(", r["when"], re.I):  # a crossing of one contract's price to another's isn't one
                     self.ev.reset(f"{a['id']}:{prefix}{k}")
+        for field, _ in TRIGGERS.values():
+            if re.search(r"\bLEG\s*\(", a[field]["when"], re.I):
+                self.ev.reset(f"{a['id']}:{field}")
         for k in [k for k, m in (a.get("marks") or {}).items() if m["token"] is None and re.search(r"\bLEG\s*\(", k, re.I)]:
             del a["marks"][k]  # nor is its top the other one's
 

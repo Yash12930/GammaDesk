@@ -2,7 +2,7 @@
 import { api } from "../api.js";
 import { el, cls, signed } from "../fmt.js";
 import { getOrderMode } from "../orders.js";
-import { STATE_TEXT, ACTIVE, entryText, canSquare, forceOptions, toForm } from "./text.js";
+import { STATE_TEXT, ACTIVE, entryText, canSquare, forceOptions, toForm, untriggered } from "./text.js";
 
 /** @param {Ui} ui @returns {ListPart} */
 export function listPart(ui) {
@@ -26,6 +26,7 @@ export function listPart(ui) {
     const cards = A.list.map((a) => {
       const open = a.legs.filter((l) => l.status === "open").length;
       const sub = a.state === "waiting" ? entryText(a) : a.state === "done" ? (a.exit_reason || "finished") :
+        isAlerts && a.state === "running" && untriggered(a, "rules") ? "Waits for its trigger" :
         isAlerts ? `${a.rules.length} rule(s)${a.rules.some((r) => r.fired) ? ` · notified ${a.rules.reduce((n, r) => n + r.fired, 0)}` : ""}` :
         `Trading ${a.legs.length} leg(s)${open && open !== a.legs.length ? ` · ${open} open` : ""}`;
       const showPnl = !["draft", "waiting"].includes(a.state) && a.legs.length > 0;

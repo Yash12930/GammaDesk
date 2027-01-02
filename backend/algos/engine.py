@@ -111,10 +111,13 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
                 self._set_stopped(a, f"{res[6:]}. Open legs are left as they are")
                 return
             why = res[7:] if res and res.startswith("enter: ") else None
-            if not why and not any(r["then"] == "enter" for r in ers) and not self._sends_left(ers) and not self._orders_pending(a):
-                why = "every entry rule has fired" if ers else "no entry rules"
+            if (not why and not any(r["then"] == "enter" for r in ers) and not self._sends_left(ers) and not self._orders_pending(a)
+                    and self._triggered(a, "entry_rules")):
+                why = ("every entry rule has fired" if ers else "its trigger is TRUE" if a["entry_trigger"]["when"]
+                       else "no entry rules")
             if why:
-                self._log(a, f"Entry: {why}" + ("; placing the legs' orders" if a["legs"] else ""), notify="condition" if ers else None)
+                self._log(a, f"Entry: {why}" + ("; placing the legs' orders" if a["legs"] else ""),
+                          notify="condition" if ers or a["entry_trigger"]["when"] else None)
                 a["state"] = "entering"
                 self._reset_marks(a)
                 self._do_entry(a)
@@ -145,7 +148,8 @@ class AlgoEngine(Store, Edit, Contracts, Control, Pnl, Rules, Orders, Legs):
             else:
                 pnl = self._pnl(a)
                 a.update(state="running", pnl=pnl, peak=pnl, low=pnl)
-                self._log(a, "Entered; checking the exit rules" if legs else "Checking the exit rules")
+                what = "waiting for the exit trigger" if self._untriggered(a, "rules") else "checking the exit rules"
+                self._log(a, f"Entered; {what}" if legs else what.capitalize())
             return
 
         if st == "running":
